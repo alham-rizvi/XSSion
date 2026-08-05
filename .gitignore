@@ -4,3 +4,5 @@ __pycache__/
 venv/
 .env
 output/
+XSSion*_results.txt
+results.json

@@ -1,0 +1,203 @@
+#!/usr/bin/env python3
+"""End-to-end + unit test suite for XSSion.
+
+Runs anywhere: uses real `requests`/`termcolor` if importable, otherwise falls
+back to the bundled stubs in tests/stubs/. Starts the local vulnerable server,
+runs the scanner as a subprocess, and asserts on the JSON findings.
+
+Usage:  python3 tests/test_xssion.py
+Exit code 0 = all passed, 1 = failure.
+"""
+import json
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+STUBS = os.path.join(HERE, "stubs")
+
+# Prefer real deps; fall back to stubs so the suite runs offline.
+try:
+    import requests  # noqa: F401
+    import termcolor  # noqa: F401
+    _PYPATH = ROOT
+except Exception:
+    _PYPATH = os.pathsep.join([ROOT, STUBS])
+
+PORT = 8099
+BASE = f"http://127.0.0.1:{PORT}"
+
+_passed = 0
+_failed = 0
+
+
+def check(name, cond, detail=""):
+    global _passed, _failed
+    if cond:
+        _passed += 1
+        print(f"  [PASS] {name}")
+    else:
+        _failed += 1
+        print(f"  [FAIL] {name}  {detail}")
+
+
+def wait_for_port(port, timeout=5):
+    end = time.time() + timeout
+    while time.time() < end:
+        try:
+            with socket.create_connection(("127.0.0.1", port), 0.2):
+                return True
+        except OSError:
+            time.sleep(0.05)
+    return False
+
+
+def run_scan(extra_args, env):
+    """Run xssion.py, return parsed JSON findings + raw stdout."""
+    out_json = tempfile.NamedTemporaryFile(suffix=".json", delete=False).name
+    out_txt = tempfile.NamedTemporaryFile(suffix=".txt", delete=False).name
+    payload_file = os.path.join(HERE, "payloads.txt")
+    cmd = [sys.executable, os.path.join(ROOT, "xssion.py"),
+           "-p", payload_file, "--no-banner",
+           "--json", out_json, "-o", out_txt] + extra_args
+    proc = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, text=True,
+                          timeout=120)
+    findings = []
+    if os.path.exists(out_json) and os.path.getsize(out_json):
+        with open(out_json) as fh:
+            findings = json.load(fh)
+    return findings, proc.stdout + proc.stderr
+
+
+def types_of(findings):
+    return [f["type"] for f in findings]
+
+
+# ---------------- UNIT TESTS ----------------
+def unit_tests():
+    print("[*] Unit tests")
+    sys.path.insert(0, _PYPATH.split(os.pathsep)[-1])
+    sys.path.insert(0, ROOT)
+    from utils import payloads, detectors, context
+
+    # mutation cap (per payload)
+    m = payloads.mutate("<svg onload=alert(1)>", charset_info={"url": True, "html_entity": True},
+                        max_variants=2)
+    check("mutate max_variants caps output", len(m) == 2, f"got {len(m)}")
+    check("mutate keeps original first", m[0] == "<svg onload=alert(1)>")
+
+    # expand returns (list, dropped) and honors max_total
+    out, dropped = payloads.expand(["<script>alert(1)</script>", "x"], ["html"],
+                                   charset_info={"url": True}, max_total=5)
+    check("expand caps total", len(out) == 5 and dropped > 0, f"len={len(out)} dropped={dropped}")
+
+    # smart payloads are context-specific
+    attr = payloads.smart_payloads(["attribute"])
+    check("smart payloads attribute breakout", any('"' in p for p in attr))
+
+    # false-positive guard: escaped echo is NOT a reflection
+    hit, _ = detectors.reflected("<script>alert(1)</script>",
+                                 "&lt;script&gt;alert(1)&lt;/script&gt;")
+    check("escaped echo is not a hit", hit is False)
+    hit2, ctx = detectors.reflected("<script>alert(1)</script>",
+                                    "<div><script>alert(1)</script></div>")
+    check("raw echo is a hit", hit2 is True)
+
+    # DOM static analysis
+    dom = detectors.dom_static("<script>document.getElementById('o').innerHTML=location.hash</script>")
+    check("dom source->sink detected", dom["vulnerable"] is True, str(dom))
+
+    # reflection context classification
+    ctxs = context.reflection_context("MARK", "<script>var a='MARK'</script>")
+    check("context detects script", "script" in ctxs, str(ctxs))
+
+
+# ---------------- E2E TESTS ----------------
+def e2e_tests(env):
+    print("[*] End-to-end tests")
+
+    # 1. reflected + false-positive guard (name reflects raw, safe is escaped)
+    f, _ = run_scan(["-u", f"{BASE}/?name=test&safe=test", "--no-waf",
+                     "--max-variants", "4"], env)
+    params_hit = {x["param"] for x in f}
+    check("reflected XSS found on 'name'", any(x["type"] == "REFLECTED" for x in f))
+    check("no false positive on escaped 'safe'", "safe" not in params_hit,
+          f"params={params_hit}")
+
+    # 2. DOM static analysis
+    f, _ = run_scan(["-u", f"{BASE}/?name=test", "--no-waf", "--dom",
+                     "--max-variants", "2"], env)
+    check("DOM finding reported", "DOM" in types_of(f))
+
+    # 3. stored XSS: inject via /post?c=, detect on /board
+    f, _ = run_scan(["-u", f"{BASE}/post?c=x", "--no-waf",
+                     "--stored-url", f"{BASE}/board", "--max-variants", "2"], env)
+    check("stored XSS detected on /board", "STORED" in types_of(f))
+
+    # 4. crawler discovers /page2?name=
+    f, out = run_scan(["-u", f"{BASE}/?name=test", "--crawl", "--depth", "2",
+                       "--no-waf", "--max-variants", "2"], env)
+    check("crawler discovered page2 param", any("page2" in x["url"] for x in f),
+          "no page2 URL in findings")
+
+    # 5. WAF fingerprint + auto-throttle
+    _, out = run_scan(["-u", f"{BASE}/waf?q=test", "--max-variants", "2"], env)
+    check("WAF (Cloudflare) fingerprinted", "Cloudflare" in out, out[-200:])
+    check("WAF auto-throttle engaged", "Auto-tuned" in out)
+
+    # 6. charset probe marks url-encoding viable (server decodes %3C)
+    _, out = run_scan(["-u", f"{BASE}/?name=t", "--no-waf", "-v",
+                       "--max-variants", "2"], env)
+    check("charset probe finds viable encoding", "viable encodings" in out)
+
+    # 7. mutation cap logged when exceeded
+    _, out = run_scan(["-u", f"{BASE}/?name=t", "--no-waf", "--max-payloads", "3"], env)
+    check("mutation/payload cap applied", "capped payloads" in out or "dropped" in out)
+
+    # 8. headless confirm degrades gracefully when playwright absent
+    try:
+        import playwright  # noqa: F401
+        have_pw = True
+    except Exception:
+        have_pw = False
+    if not have_pw:
+        _, out = run_scan(["-u", f"{BASE}/?name=test", "--no-waf", "--confirm",
+                           "--max-variants", "2"], env)
+        check("headless confirm degrades gracefully",
+              "unavailable" in out.lower() and "Scan completed" in out)
+    else:
+        print("  [SKIP] playwright installed; graceful-fallback test not applicable")
+
+
+def main():
+    env = dict(os.environ)
+    env["PYTHONPATH"] = _PYPATH
+    print(f"[*] PYTHONPATH = {_PYPATH}")
+
+    # start server in a subprocess
+    server = subprocess.Popen([sys.executable, os.path.join(HERE, "vulnserver.py"), str(PORT)],
+                              env=env)
+    try:
+        if not wait_for_port(PORT):
+            print("[!] vuln server failed to start")
+            return 1
+        unit_tests()
+        e2e_tests(env)
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=5)
+        except Exception:
+            server.kill()
+
+    print(f"\n[=] {_passed} passed, {_failed} failed")
+    return 0 if _failed == 0 else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
