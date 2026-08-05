@@ -1,4 +1,0 @@
-[REFLECTED] http://127.0.0.1:8099/?name=test&safe=test | param=name | <script>alert(1)</script> | context=html
-[REFLECTED] http://127.0.0.1:8099/?name=test&safe=test | param=name | "><svg/onload=alert(1)> | context=html
-[REFLECTED] http://127.0.0.1:8099/?name=test&safe=test | param=name | "><img src=x onerror=alert(1)> | context=html
-[DOM] http://127.0.0.1:8099/?name=test&safe=test | param=name | (static analysis) | sources=['location.hash'] sinks=['.innerHTML =']

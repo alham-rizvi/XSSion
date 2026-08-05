@@ -118,6 +118,8 @@ python3 xssion.py \
 | `--no-charset` | Disable charset/encoding reflection probe |
 | `--no-smart` | Disable context-tailored payload generation |
 | `--no-probe` | Test every payload (skip reflection pre-check) |
+| `--max-variants` | Max bypass variants per payload (default 6, 0 = unlimited) |
+| `--max-payloads` | Cap total payloads per parameter (0 = unlimited) |
 | **Request** | |
 | `-H, --header` | Custom header `'Name: Value'` (repeatable) |
 | `--cookie` | Cookie value |
@@ -134,6 +136,21 @@ python3 xssion.py \
 > If it's missing, XSSion warns and continues (findings just won't be upgraded to `[CONFIRMED]`).
 
 Run `python3 xssion.py --features` for the full feature list.
+
+> **Tip:** each payload is expanded into bypass variants (case/comment/encoding).
+> On huge payload files use `--max-variants N` and/or `--max-payloads N` to keep the
+> request count bounded — XSSion logs how many were dropped.
+
+## 🧪 Testing
+
+A reproducible suite (unit + end-to-end against a local vulnerable server) lives in `tests/`.
+It runs offline — if `requests`/`termcolor` aren't installed it falls back to bundled stubs.
+
+```bash
+python3 tests/test_xssion.py
+```
+
+Exit code `0` = all passed. See `tests/README.md` for what each test covers.
 
 
 ## 📂 Example Payloads File
