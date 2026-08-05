@@ -5,9 +5,14 @@
 ![Python](https://img.shields.io/badge/python-3.x-blue?style=for-the-badge)
 ![License](https://img.shields.io/github/license/alhamrizvi-cloud/XSSion?style=for-the-badge)
 ![Bug Bounty](https://img.shields.io/badge/bug%20bounty-ready-red?style=for-the-badge)
+![CI](https://img.shields.io/github/actions/workflow/status/alhamrizvi-cloud/XSSion/ci.yml?style=for-the-badge)
 
-XSSion is a fast, transparent **Reflected XSS scanning tool** designed for bug bounty hunters and penetration testers.  
-It shows **every payload being tested in real time** and clearly highlights reflections in the response.
+XSSion is a fast, transparent **XSS scanning tool** for bug bounty hunters and penetration testers.
+It detects **Reflected, Stored, DOM, and Blind** XSS, confirms real execution with a headless browser,
+and ships a **WAF-aware bypass engine** — all while showing every payload tested in real time.
+
+> ⚠️ **For authorized testing only.** Only scan systems you own or have written permission to test.
+> See [`DISCLAIMER.md`](DISCLAIMER.md).
 
 ## 🧠 Description
 
@@ -151,6 +156,26 @@ python3 tests/test_xssion.py
 ```
 
 Exit code `0` = all passed. See `tests/README.md` for what each test covers.
+
+You can also use the Makefile:
+
+```bash
+make test     # run the suite
+make lint     # byte-compile all modules (syntax check)
+make demo     # start local vuln server, scan it, stop (offline-safe)
+make clean    # remove result/artifact files
+```
+
+## 📚 Documentation
+
+| Doc | What's in it |
+|-----|--------------|
+| [`docs/COMMANDS.md`](docs/COMMANDS.md) | Full command cookbook — every runnable command |
+| [`CHANGELOG.md`](CHANGELOG.md) | Version history (v1 → v4) |
+| [`RELEASE_NOTES.md`](RELEASE_NOTES.md) | v4.0 highlights & upgrade notes |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) | How to contribute + project layout |
+| [`SECURITY.md`](SECURITY.md) | How to report a vulnerability in XSSion |
+| [`DISCLAIMER.md`](DISCLAIMER.md) | Legal / authorized-use notice |
 
 
 ## 📂 Example Payloads File

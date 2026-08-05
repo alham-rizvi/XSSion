@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.8", "3.10", "3.12"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          # requests + termcolor let the suite run with real deps;
+          # if install fails, the suite falls back to bundled stubs.
+          pip install requests termcolor urllib3 || true
+
+      - name: Syntax check (byte-compile)
+        run: python -m compileall -q xssion.py utils tests
+
+      - name: Run test suite
+        run: python tests/test_xssion.py
