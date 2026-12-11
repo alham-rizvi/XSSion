@@ -103,7 +103,8 @@ def build_parser():
     p.add_argument("--json", help="JSON output file")
     p.add_argument("--csv", help="CSV output file (spreadsheet formula prefixes are neutralized)")
     p.add_argument("--sarif", help="SARIF 2.1.0 output file for code-scanning tools")
-    p.add_argument("-v", "--verbose", action="count", default=0, help="Verbose (-v/-vv)")
+    p.add_argument("-v", "--verbose", action="count", default=0,
+                   help="Show live crawl details; repeat for per-payload HTTP results (-vv)")
     p.add_argument("--features", action="store_true", help="Show feature list")
     p.add_argument("--no-banner", action="store_true", help="Hide banner")
     p.add_argument("--no-color", action="store_true",
@@ -119,9 +120,41 @@ def _report_http_statuses(rep, controller):
     if counts:
         details = ", ".join(f"{code}={counts[code]}" for code in sorted(counts))
         rep.info("HTTP response status counts: " + details)
+    errors = controller.error_counts
+    if errors:
+        details = ", ".join("%s=%d" % (name, errors[name]) for name in sorted(errors))
+        rep.warn("Transport errors (no HTTP response code): " + details)
     if controller.stop_status is not None:
-        rep.warn("Scan paused after HTTP status %d; remaining requests were skipped."
+        rep.warn("Scan paused after HTTP status %d; remaining checks were not sent."
                  % controller.stop_status)
+
+
+def _payload_preview(payload, limit=120):
+    text = str(payload)
+    if len(text) > limit:
+        text = text[:limit - 3] + "..."
+    return repr(text)
+
+
+def _payload_trace_line(result, total):
+    request = result["request"]
+    status = request.get("status_code")
+    outcome = http.describe_request(request)
+    if status is not None:
+        try:
+            status = int(status)
+        except (TypeError, ValueError):
+            status = 0
+        if status < 200 or status >= 300:
+            outcome += "; not evaluated as an XSS finding"
+        elif result.get("finding"):
+            outcome += "; REFLECTED (%s)" % result["finding"]["context"]
+        else:
+            outcome += "; no unescaped reflection"
+    payload = _payload_preview(result["payload"])
+    return "[payload %d/%d] param=%r %s payload=%s" % (
+        result["index"], total, result["param"], outcome, payload,
+    )
 
 
 def _validate_args(args, parser):
@@ -228,6 +261,8 @@ def main():
         waf = wafmod.fingerprint(session, targets[0][0], targets[0][1],
                                  args.timeout, controller=controller,
                                  verify_tls=verify_tls)
+        if args.verbose and waf.get("request"):
+            rep.v(1, "[waf] benign probe: " + http.describe_request(waf["request"]))
         if waf["detected"]:
             rep.warn("WAF/edge signal: %s (%s, %s confidence)%s" %
                      (waf["name"], waf["kind"], waf["confidence"],
@@ -254,9 +289,14 @@ def main():
     print("[+] Mutations     :", "off" if args.no_mutate else "on")
     print("[+] Confirm       :",
           ("on" if browser.available() else "unavailable") if args.confirm else "off")
+    if args.verbose < 2:
+        rep.info("Use -v for live crawl details; -vv adds per-payload HTTP status/error traces.")
     print("-" * 64)
 
     # ---- per-target scan ----
+    payload_requests_sent = 0
+    payload_checks_planned = 0
+    payload_skip_reasons = {}
     for url, params in targets:
         if controller.halted:
             break
@@ -279,11 +319,15 @@ def main():
             contexts = []
             if not args.no_probe and not controller.halted:
                 marker = ctxmod.rand_marker()
+                probe_info = {}
                 response = http.send(
                     session, url, params, param, marker,
                     method=args.method, timeout=args.timeout, controller=controller,
-                    verify_tls=verify_tls,
+                    verify_tls=verify_tls, request_info=probe_info,
                 )
+                if args.verbose:
+                    rep.v(1, "[probe] parameter=%r: %s" %
+                          (param, http.describe_request(probe_info)))
                 if response is not None and marker in (getattr(response, "text", "") or ""):
                     contexts = ctxmod.reflection_context(marker, response.text)
                     rep.good("Param '%s' reflects (context=%s)" %
@@ -308,40 +352,80 @@ def main():
                 rep.warn("capped payloads for '%s': %d dropped (--max-payloads=%d)"
                          % (param, dropped, args.max_payloads))
 
-            def scan_job(payload, _param=param, _url=url, _params=params):
+            def scan_job(index, payload, _param=param, _url=url, _params=params):
+                request_info = {}
                 response = http.send(
                     session, _url, _params, _param, payload,
                     method=args.method, timeout=args.timeout, controller=controller,
-                    verify_tls=verify_tls,
+                    verify_tls=verify_tls, request_info=request_info,
                 )
-                if response is None:
-                    return None
-                status_code = getattr(response, "status_code", 200)
-                if status_code < 200 or status_code >= 300:
-                    return None
-                hit, contexts_found = detectors.reflected(
-                    payload, getattr(response, "text", "") or "")
-                if hit:
-                    target = http.target_url(_url, _params, _param, payload)
-                    return {"param": _param, "payload": payload,
-                            "context": ",".join(contexts_found) or "html", "url": target}
-                return None
+                finding = None
+                if response is not None:
+                    try:
+                        status_code = int(getattr(response, "status_code", 0))
+                    except (TypeError, ValueError):
+                        status_code = 0
+                    if 200 <= status_code < 300:
+                        hit, contexts_found = detectors.reflected(
+                            payload, getattr(response, "text", "") or "")
+                        if hit:
+                            target = http.target_url(_url, _params, _param, payload)
+                            finding = {
+                                "param": _param, "payload": payload,
+                                "context": ",".join(contexts_found) or "html",
+                                "url": target,
+                            }
+                return {
+                    "index": index, "param": _param, "payload": payload,
+                    "request": request_info, "finding": finding,
+                }
 
+            payload_checks_planned += len(payload_set)
             with ThreadPoolExecutor(max_workers=threads) as executor:
-                futures = [executor.submit(scan_job, payload) for payload in payload_set]
+                futures = [
+                    executor.submit(scan_job, index, payload)
+                    for index, payload in enumerate(payload_set, start=1)
+                ]
                 progress = PixelProgress(
-                    len(futures), label="scanning", enabled=not args.no_progress,
+                    len(futures), label="payload requests",
+                    enabled=False if args.no_progress or args.verbose >= 2 else None,
                 )
+                payload_requests_completed = 0
                 progress.start()
                 try:
                     for future in as_completed(futures):
                         result = future.result()
-                        if result:
-                            rep.add("REFLECTED", result["param"], result["payload"],
-                                    result["url"], detail="context=" + result["context"])
-                        progress.update()
+                        request_info = result["request"]
+                        if request_info.get("requested"):
+                            payload_requests_sent += 1
+                            payload_requests_completed += 1
+                            progress.update(payload_requests_completed)
+                            if args.verbose >= 2:
+                                rep.v(2, _payload_trace_line(result, len(futures)))
+                        else:
+                            reason = request_info.get("skip_reason") or "request not sent"
+                            payload_skip_reasons[reason] = payload_skip_reasons.get(reason, 0) + 1
+                        finding = result.get("finding")
+                        if finding:
+                            rep.add("REFLECTED", finding["param"], finding["payload"],
+                                    finding["url"], detail="context=" + finding["context"])
                 finally:
-                    progress.finish("paused" if controller.halted else "complete")
+                    if controller.stop_status is not None:
+                        finish_reason = "HTTP %d pause" % controller.stop_status
+                    elif controller.exhausted:
+                        finish_reason = "budget limit"
+                    else:
+                        finish_reason = "complete"
+                    progress.finish(finish_reason)
+
+    if payload_skip_reasons:
+        skipped_total = sum(payload_skip_reasons.values())
+        skipped_details = ", ".join(
+            "%s: %d" % (reason, payload_skip_reasons[reason])
+            for reason in sorted(payload_skip_reasons)
+        )
+        rep.warn("Payload checks not sent: %d (%s)" %
+                 (skipped_total, skipped_details))
 
     # ---- stored XSS ----
     if args.stored_url and not controller.halted:
@@ -442,13 +526,21 @@ def main():
     counts = rep.counts()
     print("-" * 64)
     if controller.stop_status is not None:
-        print("[!] Scan stopped early")
+        print("[!] Scan stopped after HTTP %d" % controller.stop_status)
+    elif controller.exhausted:
+        print("[!] Scan incomplete: request budget reached")
     else:
         print("[✓] Scan completed")
     print("[✓] Requests    :", controller.count)
+    print("[✓] Payload requests:", payload_requests_sent, "sent /",
+          payload_checks_planned, "planned")
     _report_http_statuses(rep, controller)
     if controller.exhausted:
-        rep.warn("Request budget exhausted; remaining checks were skipped.")
+        if controller.budget_denials:
+            rep.warn("Request budget exhausted; denied %d additional request attempt(s)." %
+                     controller.budget_denials)
+        else:
+            rep.warn("Request budget exhausted; any checks not yet started were not run.")
     if waf and waf.get("detected"):
         print("[✓] WAF/edge    :", waf["name"], "(" + waf["confidence"] + ")")
     elif waf and waf.get("blocked"):

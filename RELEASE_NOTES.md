@@ -13,6 +13,9 @@ represent a published release tag.
 - Plain console output, response status summaries, and a stop on block/rate-limit/server-error codes.
 - Pixel-art XSSION wordmark with a terminal-only color gradient; scan text and progress remain monochrome.
 - `setup.sh` automates OS detection, core dependency installation, isolated setup, and a user-wide `xssion` command.
+- `update.sh` checks upstream commits, safely updates a clean `main` checkout, and reinstalls the command.
+- `-v` provides live crawler details; `-vv` traces each sent payload's HTTP result and transport errors.
+- Payload summaries distinguish planned checks from requests sent, report skipped work, and make empty text reports explicit.
 - Passive WAF/edge fingerprinting with response evidence and confidence, without an attack-shaped probe.
 
 ## Quick start

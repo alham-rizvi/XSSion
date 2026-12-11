@@ -30,6 +30,8 @@ class RequestController:
         self._count = 0
         self._next_start = 0.0
         self._statuses = {}
+        self._errors = {}
+        self._budget_denials = 0
         self._stop_status = None
         self._lock = threading.Lock()
 
@@ -39,6 +41,7 @@ class RequestController:
             if self._stop_status is not None:
                 return False
             if self.max_requests and self._count >= self.max_requests:
+                self._budget_denials += 1
                 return False
             now = time.monotonic()
             wait = max(0.0, self._next_start - now)
@@ -72,6 +75,12 @@ class RequestController:
             return bool(self.max_requests and self._count >= self.max_requests)
 
     @property
+    def budget_denials(self):
+        """Number of request attempts rejected because the configured budget was used."""
+        with self._lock:
+            return self._budget_denials
+
+    @property
     def stopped(self):
         with self._lock:
             return self._stop_status is not None
@@ -91,6 +100,17 @@ class RequestController:
     def status_counts(self):
         with self._lock:
             return dict(self._statuses)
+
+    @property
+    def error_counts(self):
+        with self._lock:
+            return dict(self._errors)
+
+    def record_error(self, error_type):
+        """Count a transport exception, which has no HTTP response code."""
+        name = str(error_type or "RequestError")
+        with self._lock:
+            self._errors[name] = self._errors.get(name, 0) + 1
 
     def record_status(self, status_code):
         """Record a response and pause on denial, throttling, or server errors."""
@@ -149,14 +169,39 @@ def build_target(url, params, param, value, method):
 
 
 def _request(session, method, url, data=None, timeout=10, delay=0,
-             extra_headers=None, controller=None, verify_tls=True):
-    """Send a single request, returning a response or None on failure/budget limit."""
+             extra_headers=None, controller=None, verify_tls=True,
+             request_info=None):
+    """Send one request and optionally fill a trace dictionary with its outcome."""
+    if request_info is not None:
+        request_info.clear()
+        request_info.update({
+            "method": method,
+            "url": url,
+            "requested": False,
+            "status_code": None,
+            "elapsed_ms": 0.0,
+            "error": None,
+            "skip_reason": None,
+        })
+
     if controller is not None:
         if not controller.acquire():
+            if request_info is not None:
+                if controller.stop_status is not None:
+                    request_info["skip_reason"] = (
+                        "paused after HTTP %d" % controller.stop_status
+                    )
+                elif controller.exhausted:
+                    request_info["skip_reason"] = "request budget exhausted"
+                else:
+                    request_info["skip_reason"] = "request not admitted"
             return None
     elif delay:
         time.sleep(delay)
 
+    if request_info is not None:
+        request_info["requested"] = True
+    started = time.monotonic()
     try:
         kwargs = {
             "timeout": timeout,
@@ -169,28 +214,52 @@ def _request(session, method, url, data=None, timeout=10, delay=0,
             response = session.post(url, data=data, **kwargs)
         else:
             response = session.get(url, **kwargs)
+        status_code = getattr(response, "status_code", None)
+        if request_info is not None:
+            request_info["status_code"] = status_code
         if controller is not None:
-            controller.record_status(getattr(response, "status_code", None))
+            controller.record_status(status_code)
         return response
-    except Exception:
+    except Exception as exc:
+        if controller is not None:
+            controller.record_error(type(exc).__name__)
+        if request_info is not None:
+            message = " ".join(str(exc).split())
+            request_info["error"] = (type(exc).__name__ + (": " + message if message else ""))[:240]
         return None
+    finally:
+        if request_info is not None and request_info["requested"]:
+            request_info["elapsed_ms"] = round((time.monotonic() - started) * 1000, 1)
+
+
+def describe_request(request_info):
+    """Format a compact HTTP status, transport error, or skip reason."""
+    info = request_info or {}
+    elapsed = info.get("elapsed_ms", 0.0)
+    if info.get("status_code") is not None:
+        return "HTTP %s (%.1f ms)" % (info["status_code"], elapsed)
+    if info.get("error"):
+        return "ERROR %s (%.1f ms)" % (info["error"], elapsed)
+    if info.get("skip_reason"):
+        return "SKIPPED (%s)" % info["skip_reason"]
+    return "NO RESPONSE"
 
 
 def send(session, url, params, param, value, method="GET", timeout=10, delay=0,
-         extra_headers=None, controller=None, verify_tls=True):
+         extra_headers=None, controller=None, verify_tls=True, request_info=None):
     """Fire one request injecting `value` into `param`. Returns Response or None."""
     target, data = build_target(url, params, param, value, method)
     return _request(session, method, target, data=data, timeout=timeout, delay=delay,
                     extra_headers=extra_headers, controller=controller,
-                    verify_tls=verify_tls)
+                    verify_tls=verify_tls, request_info=request_info)
 
 
 def fetch(session, url, timeout=10, extra_headers=None, controller=None,
-          verify_tls=True):
+          verify_tls=True, request_info=None):
     """Fetch a page through the shared request controller."""
     return _request(session, "GET", url, timeout=timeout,
                     extra_headers=extra_headers, controller=controller,
-                    verify_tls=verify_tls)
+                    verify_tls=verify_tls, request_info=request_info)
 
 
 def target_url(url, params, param, value):

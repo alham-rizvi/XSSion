@@ -15,6 +15,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import sys
 import urllib.parse
 import html
+import socket
 
 BOARD = []
 
@@ -42,6 +43,15 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/status/404":
             return self._send("not found", 404)
+
+        if path == "/status/drop":
+            self.close_connection = True
+            try:
+                self.connection.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            self.connection.close()
+            return
 
         if path == "/waf":
             decoded = urllib.parse.unquote(u.query).lower()
