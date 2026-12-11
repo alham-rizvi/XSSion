@@ -1,251 +1,206 @@
-<img width="678" height="436" alt="image" src="https://github.com/user-attachments/assets/f78c80e9-7318-407b-8ad7-112fcd84c9b3" />
+# XSSion
 
-# 🗡️ XSSion - Advanced XSS Scanner + Bypass Engine
-![GitHub stars](https://img.shields.io/github/stars/alhamrizvi-cloud/XSSion?style=for-the-badge)
-![Python](https://img.shields.io/badge/python-3.x-blue?style=for-the-badge)
-![License](https://img.shields.io/github/license/alhamrizvi-cloud/XSSion?style=for-the-badge)
-![Bug Bounty](https://img.shields.io/badge/bug%20bounty-ready-red?style=for-the-badge)
-![CI](https://img.shields.io/github/actions/workflow/status/alhamrizvi-cloud/XSSion/ci.yml?style=for-the-badge)
+![GitHub stars](https://img.shields.io/github/stars/alham-rizvi/XSSion?style=for-the-badge)
+![Python](https://img.shields.io/badge/python-3.6%2B-blue?style=for-the-badge)
+![License](https://img.shields.io/github/license/alham-rizvi/XSSion?style=for-the-badge)
 
-XSSion is a fast, transparent **XSS scanning tool** for bug bounty hunters and penetration testers.
-It detects **Reflected, Stored, DOM, and Blind** XSS, confirms real execution with a headless browser,
-and ships a **WAF-aware bypass engine** — all while showing every payload tested in real time.
+XSSion is a command-line tool for **authorized XSS security assessments**. It checks
+reflected input, performs a small same-origin crawl, inspects inline JavaScript for
+possible source-to-sink patterns, and can export results for review or code-scanning
+workflows.
 
-> ⚠️ **For authorized testing only.** Only scan systems you own or have written permission to test.
-> See [`DISCLAIMER.md`](DISCLAIMER.md).
+> **Authorization required.** Only test systems you own or have explicit written
+> permission to assess. Start with a low request budget and a test account. See
+> [`DISCLAIMER.md`](DISCLAIMER.md) and [`SECURITY.md`](SECURITY.md).
 
-## 🧠 Description
+## Highlights
 
-**Detection**
-- ⚡ **Concurrent** engine (thread pool) + connection pooling — fast
-- 🧠 **Probe-first**: finds which params reflect *before* firing the full payload list
-- 🎯 **Context-aware** reflection (html / attribute / script / comment)
-- 🧬 **Smart payloads**: generates breakouts tailored to the reflection context
-- 🩹 **Stored / persistent XSS**: inject on one endpoint, detect on others (`--stored-url`)
-- 🌱 **DOM XSS** static analysis (source → sink) with `--dom`
-- 🕶️ **Headless execution confirmation** (Playwright) → `[CONFIRMED]` (`--confirm`)
-- 🕷️ **Crawler + parameter discovery** (`--crawl --depth N`)
-- 🩸 **Blind XSS** via callback URL + optional header injection
+- Concurrent scanning with pooled HTTP connections and a global request budget.
+- Same-origin crawling, exact-host allowlists, query discovery, and GET form fields.
+- Reflection context hints and filtering for HTML-escaped echoes.
+- Stored XSS checks and heuristic DOM source-to-sink analysis.
+- Optional Playwright execution confirmation.
+- Optional WAF signal detection with conservative request pacing.
+- Text, JSON, CSV, and SARIF 2.1.0 reports.
+- TLS certificate verification and same-origin scope checks are enabled by default.
 
-**Bypass / evasion**
-- 🛡️ **WAF fingerprint** (Cloudflare / Akamai / AWS / Imperva / F5 / Sucuri / ModSec …) + **auto-throttle** on block
-- 🔀 **Mutations**: case-swap, `/**/` comment breaks, slash/newline separators
-- 🔤 **Charset probe**: detects which encodings the app decodes, only sends viable bypass variants
+XSSion reports **testing indicators**, not guaranteed vulnerabilities. Reflection and
+DOM analysis are heuristic. Manually validate findings before reporting them.
 
-**Output**
-- 🗣️ **Verbose** levels (`-v`, `-vv`) like Dalfox / XSStrike
-- 📌 Results to text **and** JSON, ranked by severity (CONFIRMED > STORED > REFLECTED > DOM > BLIND)
-- 🐍 Python 3, modular `utils/` package
+## Install
 
-## 🛠️ Installation
-
-Clone the repository:
+Requirements: Python 3.6 or newer.
 
 ```bash
-git clone https://github.com/alhamrizvi-cloud/XSSion.git
+git clone https://github.com/alham-rizvi/XSSion.git
 cd XSSion
-````
-
-Install dependencies:
-
-```bash
-pip3 install -r requirements.txt
+python3 -m pip install -e .
 ```
 
-## 📦 Make XSSion a Global Command
-
-To run `xssion` from anywhere:
-
-1. Add the shebang at the top if not present:
-
-   ```python
-   #!/usr/bin/env python3
-   ```
-2. Give execute permissions:
-
-   ```bash
-   chmod +x xssion.py
-   ```
-3. Move to a directory in your PATH:
-
-   ```bash
-   sudo mv xssion.py /usr/local/bin/xssion
-   ```
-
-Now you can run:
+This installs the `xssion` command and the core dependencies. To use headless browser
+confirmation, install the optional extra and its Chromium browser:
 
 ```bash
-xssion <URL> <xss_all_payloads.txt>
-or
-xssion <URL> xss_all_payloads.txt
+python3 -m pip install -e '.[confirm]'
+python3 -m playwright install chromium
 ```
 
-## 🚀 Usage
-
-### Basic
+Or use the Makefile shortcuts:
 
 ```bash
-python3 xssion.py -u "https://target.com/search?q=test" -p xss_all_payloads.txt
+make install
+make install-confirm
+make browser
 ```
 
-### Full-power scan (crawl + all XSS types + bypass + confirm)
+## Quick start
+
+Scan a URL on a system you are authorized to test. XSSion requires a URL with at least
+one query parameter unless `--crawl` discovers parameters or GET forms.
 
 ```bash
-python3 xssion.py \
-  -u "https://target.com/page?id=1&q=test" \
+xssion \
+  -u "https://app.example.test/search?q=test" \
   -p xss_all_payloads.txt \
-  --crawl --depth 2 \
+  --max-requests 500 \
+  --no-banner
+```
+
+Run `xssion --help` for the complete CLI or `xssion --features` for a short feature
+list. `xssion --version` prints the installed version.
+
+## Example assessment
+
+The following example keeps all checks on the target origin, limits request volume,
+and writes several report formats. Replace the example host and paths only with
+in-scope assets:
+
+```bash
+xssion \
+  -u "https://app.example.test/search?q=test" \
+  -p xss_all_payloads.txt \
+  --crawl --depth 2 --max-pages 80 \
   --dom \
-  --stored-url "https://target.com/board" \
+  --stored-url "https://app.example.test/board" \
   --confirm \
-  -b https://your.xss.ht \
-  --threads 40 -vv \
-  --json results.json
+  --threads 8 --delay 0.1 --max-requests 1200 \
+  --json findings.json --csv findings.csv --sarif findings.sarif \
+  -vv
 ```
 
-### Options
-
-| Flag | Description |
-|------|-------------|
-| `-u, --url` | Target URL with parameters |
-| `-p, --payloads` | Payload file |
-| **Detection** | |
-| `--crawl` / `--depth N` | Crawl same host & discover parameters |
-| `--dom` | DOM XSS static analysis (source → sink) |
-| `--stored-url URL` | Check URL(s) for persisted payloads (repeatable) |
-| `--confirm` | Confirm execution with headless browser (Playwright) |
-| `--headless-timeout` | Headless navigation timeout in ms (default 7000) |
-| `-b, --blind` | Blind XSS callback URL |
-| `--headers` | Also inject blind payload into request headers |
-| **Bypass** | |
-| `--no-waf` | Disable WAF detection + auto-throttle |
-| `--no-mutate` | Disable case/comment/encoding bypass mutations |
-| `--no-charset` | Disable charset/encoding reflection probe |
-| `--no-smart` | Disable context-tailored payload generation |
-| `--no-probe` | Test every payload (skip reflection pre-check) |
-| `--max-variants` | Max bypass variants per payload (default 6, 0 = unlimited) |
-| `--max-payloads` | Cap total payloads per parameter (0 = unlimited) |
-| **Request** | |
-| `-H, --header` | Custom header `'Name: Value'` (repeatable) |
-| `--cookie` | Cookie value |
-| `--method` | `GET` or `POST` |
-| `--threads` | Concurrent workers (default 20) |
-| `--delay` | Delay between requests (s) |
-| **Output** | |
-| `-v, -vv` | Verbose / very verbose |
-| `-o, --output` | Text output file |
-| `--json` | JSON output file |
-| `--features` | Show feature list |
-
-> `--confirm` needs Playwright: `pip install playwright && python -m playwright install chromium`.
-> If it's missing, XSSion warns and continues (findings just won't be upgraded to `[CONFIRMED]`).
-
-Run `python3 xssion.py --features` for the full feature list.
-
-> **Tip:** each payload is expanded into bypass variants (case/comment/encoding).
-> On huge payload files use `--max-variants N` and/or `--max-payloads N` to keep the
-> request count bounded — XSSion logs how many were dropped.
-
-## 🧪 Testing
-
-A reproducible suite (unit + end-to-end against a local vulnerable server) lives in `tests/`.
-It runs offline — if `requests`/`termcolor` aren't installed it falls back to bundled stubs.
+Stored checks submit a unique marker and may create persistent test data. Use a
+non-production test account or a disposable record. The blind option sends a marker
+to the supplied callback URL; it does not host or monitor a callback service. Use only
+a callback endpoint you control:
 
 ```bash
-python3 tests/test_xssion.py
+xssion -u "https://app.example.test/search?q=test" \
+  -p tests/payloads.txt \
+  --blind "https://collector.example.test/xssion" \
+  --max-requests 100
 ```
 
-Exit code `0` = all passed. See `tests/README.md` for what each test covers.
+## Scope and request safety
 
-You can also use the Makefile:
+- The initial URL must be absolute HTTP or HTTPS and must not contain embedded
+  credentials.
+- Crawling stays on the target origin by default. `--scope-host HOST` adds one exact
+  hostname to the allowlist. Repeat the option to add more hosts. Wildcards are not
+  supported.
+- `--stored-url` must use the target origin or an explicitly allowed hostname.
+- Direct scanner requests do not follow redirects. Browser confirmation may follow
+  redirects only when the destination remains within the configured scope.
+- TLS certificates are verified by default. `--insecure` disables verification and
+  should be reserved for controlled environments with a clear reason.
+- `--max-requests` defaults to 1000 and limits scanner HTTP requests across crawling,
+  WAF checks, probes, payload tests, stored checks, and browser confirmation. Set it
+  to `0` for no limit. The completed request count is shown in the summary.
+- `--delay` is a global minimum interval between request starts, including concurrent
+  workers. WAF signals may increase the delay and lower concurrency.
+- `--threads` accepts 1 to 64 workers. `--max-pages` bounds pages fetched by the
+  crawler, while `--depth` bounds crawl depth.
+
+## CLI reference
+
+| Option | Description |
+|---|---|
+| `-u, --url URL` | Target URL. Include query parameters, or use `--crawl`. |
+| `-p, --payloads FILE` | Newline-delimited test payloads. |
+| `-t, --timeout SECONDS` | Per-request timeout, default `10`. |
+| `--method {GET,POST}` | Request method, default `GET`. |
+| `--threads N` | Concurrent workers, from `1` to `64`, default `20`. |
+| `--delay SECONDS` | Global minimum interval between request starts. |
+| `--max-requests N` | Request budget, default `1000`; `0` disables the cap. |
+| `--crawl` | Discover same-origin links and GET form parameters. |
+| `--depth N` | Maximum crawl depth, default `2`. |
+| `--max-pages N` | Maximum pages fetched while crawling, default `100`. |
+| `--scope-host HOST` | Allow one additional exact hostname; repeatable. |
+| `--stored-url URL` | Page to check for a persisted marker; repeatable and scope-checked. |
+| `--dom` | Run heuristic DOM source-to-sink analysis on inline scripts. |
+| `--confirm` | Use Playwright to check candidate execution. |
+| `--headless-timeout MS` | Headless navigation timeout, default `7000`. |
+| `-b, --blind URL` | Send a blind test marker containing the callback URL. |
+| `--headers` | Also place the blind marker in selected request headers. |
+| `--no-waf` | Skip WAF signal detection and its conservative pacing profile. |
+| `--no-mutate` | Disable configured payload mutations. |
+| `--max-variants N` | Maximum variants per payload, default `6`; `0` is unlimited. |
+| `--max-payloads N` | Maximum payloads per parameter; `0` is unlimited. |
+| `--no-charset` | Skip the encoding behavior probe. |
+| `--no-smart` | Skip context-tailored payload generation. |
+| `--no-probe` | Skip reflection pre-probes and test every configured payload. |
+| `--insecure` | Disable TLS certificate verification. Avoid unless required. |
+| `-H, --header NAME: VALUE` | Add a custom request header; repeatable. |
+| `--cookie VALUE` | Add a Cookie header. |
+| `-o, --output FILE` | Text report, default `XSSionv4_results.txt`. |
+| `--json FILE` | JSON findings report. |
+| `--csv FILE` | CSV report with spreadsheet formula prefixes neutralized. |
+| `--sarif FILE` | SARIF 2.1.0 report for code-scanning integrations. |
+| `-v, -vv` | Increase console detail. |
+| `--features` | Print the feature list and exit. |
+| `--no-banner` | Hide the startup banner. |
+| `--version` | Print the version and exit. |
+
+The crawler discovers query parameters and named fields in **GET** forms. POST forms
+are skipped by crawling. To test a POST endpoint, provide its URL with a query
+parameter and use `--method POST` explicitly. The request method applies to the scan.
+
+## Reports
+
+Reports are sorted by finding type. Text output is overwritten on each run, rather
+than appended to stale results. When an output option is specified, XSSion writes an
+empty report if there are no findings.
+
+- **Text**: compact lines for terminal and manual review.
+- **JSON**: a flat array of finding objects for compatibility with scripts.
+- **CSV**: `type`, `param`, `payload`, `url`, and `detail` columns. Values beginning
+  with spreadsheet formula characters are prefixed to reduce spreadsheet injection
+  risk.
+- **SARIF**: SARIF 2.1.0 results with a rule and severity level for each finding type.
+  Reflections and static DOM matches remain indicators that require review.
+
+## Development and tests
+
+The test suite runs locally and uses a deliberately vulnerable HTTP server bound to
+loopback. It does not scan external hosts:
 
 ```bash
-make test     # run the suite
-make lint     # byte-compile all modules (syntax check)
-make demo     # start local vuln server, scan it, stop (offline-safe)
-make clean    # remove result/artifact files
+make test
+make lint
+make demo
 ```
 
-## 📚 Documentation
+`make demo` runs the scanner against the bundled local server. The suite covers
+request limits, scope checks, crawling, GET forms, XSS indicators, reports, and the
+Playwright-missing fallback. See [`tests/README.md`](tests/README.md).
 
-| Doc | What's in it |
-|-----|--------------|
-| [`docs/COMMANDS.md`](docs/COMMANDS.md) | Full command cookbook — every runnable command |
-| [`CHANGELOG.md`](CHANGELOG.md) | Version history (v1 → v4) |
-| [`RELEASE_NOTES.md`](RELEASE_NOTES.md) | v4.0 highlights & upgrade notes |
-| [`CONTRIBUTING.md`](CONTRIBUTING.md) | How to contribute + project layout |
-| [`SECURITY.md`](SECURITY.md) | How to report a vulnerability in XSSion |
-| [`DISCLAIMER.md`](DISCLAIMER.md) | Legal / authorized-use notice |
+## Documentation
 
+- [`docs/COMMANDS.md`](docs/COMMANDS.md): command cookbook.
+- [`CHANGELOG.md`](CHANGELOG.md): version history and unreleased changes.
+- [`CONTRIBUTING.md`](CONTRIBUTING.md): contribution guidelines.
+- [`SECURITY.md`](SECURITY.md): reporting security issues in XSSion.
+- [`DISCLAIMER.md`](DISCLAIMER.md): permitted-use notice.
 
-## 📂 Example Payloads File
+## License
 
-`xss_payloads.txt`:
-
-```txt
-"><svg/onload=alert(1)>
-<script>alert(1)</script>
-"><img src=x onerror=alert(1)>
-```
-
-## 📥 Output
-
-Reflected payloads are saved to:
-
-```
-XSSion.txt
-```
-
-Example:
-
-```
-[XSS] https://target.com/search?q=<script>alert(1)</script> | <script>alert(1)</script>
-```
-
-## 📋 Features
-
-* 🧪 Automatic parameter detection
-* 🟡 Shows each payload tested
-* 🔴 Highlights reflected ones
-* 📊 Results logged to file
-
-
-## 📈 Recommended Bug Bounty Workflow
-
-```
-gau / katana
-   ↓
-paramspider / arjun
-   ↓
-filter URLs with params
-   ↓
-XSSion
-   ↓
-If Reflected = manual verification
-```
-
-
-## ⚠️ Notes
-
-* XSSion finds **reflections**, try manual testing too if the parameter is vulnerable
-* Some sites sanitize input or use client-side encoding
-* Works best during early recon
-
-## 🧪 Tested With
-
-* Python 3.6+
-* Linux & macOS
-
-
-## 👨‍💻 Author
-
-**Alham Rizvii** — Bug Bounty Hunter & Cybersecurity Enthusiast
-Contributors are allowed
-
-## 📜 License
-
-This project is licensed under the **MIT License**.
-See the `LICENSE` file for details.
-
-
-....
+MIT. See [`LICENSE`](LICENSE).

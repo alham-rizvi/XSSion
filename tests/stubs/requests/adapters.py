@@ -1,4 +1,4 @@
-"""HTTPAdapter stub — accepts the pooling kwargs XSSion passes, does nothing."""
+"""HTTPAdapter stub - accepts the pooling kwargs XSSion passes, does nothing."""
 
 
 class HTTPAdapter:

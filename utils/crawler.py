@@ -1,60 +1,160 @@
-"""Same-host crawler + parameter discovery."""
+"""Same-origin crawler with query-string and GET-form parameter discovery."""
 
-import re
 import urllib.parse
 from collections import deque
+from html.parser import HTMLParser
 
-_LINK_RE = re.compile(
-    r"""(?:href|action|src)\s*=\s*["']([^"'#\s>]+)""",
-    re.IGNORECASE,
-)
+from . import http
+from . import scope
 
-
-def _same_host(a, b):
-    return urllib.parse.urlparse(a).netloc == urllib.parse.urlparse(b).netloc
+_FORM_VALUE = "xssion"
+_IGNORED_INPUT_TYPES = {"button", "file", "image", "reset", "submit"}
 
 
-def crawl(session, seed, depth=2, timeout=10, max_pages=100, verbose=0):
-    """BFS crawl from `seed`, same-host only.
+class _PageParser(HTMLParser):
+    """Collect navigable links and simple GET form fields from an HTML document."""
 
-    Returns a de-duplicated list of URLs that carry query parameters
-    (i.e. candidate injection points), seed included if it has params.
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.links = []
+        self.forms = []
+        self._form = None
+
+    def handle_starttag(self, tag, attrs):
+        attributes = {key.lower(): value for key, value in attrs if key}
+        tag = tag.lower()
+        if tag in ("a", "area") and attributes.get("href"):
+            self.links.append(attributes["href"])
+        elif tag in ("iframe", "frame") and attributes.get("src"):
+            self.links.append(attributes["src"])
+
+        if tag == "form":
+            if self._form is not None:
+                self.forms.append(self._form)
+            self._form = {
+                "action": attributes.get("action") or "",
+                "method": (attributes.get("method") or "get").strip().lower(),
+                "fields": [],
+            }
+            return
+
+        if self._form is None or tag not in ("input", "select", "textarea"):
+            return
+        name = attributes.get("name")
+        input_type = (attributes.get("type") or "text").lower()
+        if (name and "disabled" not in attributes
+                and input_type not in _IGNORED_INPUT_TYPES):
+            self._form["fields"].append(name)
+
+    def handle_endtag(self, tag):
+        if tag.lower() == "form" and self._form is not None:
+            self.forms.append(self._form)
+            self._form = None
+
+    def finish(self):
+        if self._form is not None:
+            self.forms.append(self._form)
+            self._form = None
+
+
+def _clean_url(value):
+    """Remove fragments so browser-only identifiers do not create duplicate pages."""
+    return urllib.parse.urldefrag(value)[0]
+
+
+def _form_url(page_url, form):
+    """Build a harmless candidate URL for a GET form, or None for unsupported forms."""
+    if form["method"] != "get" or not form["fields"]:
+        return None
+    action = urllib.parse.urljoin(page_url, form["action"] or page_url)
+    parsed = urllib.parse.urlsplit(action)
+    pairs = urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
+    existing = {name for name, _ in pairs}
+    for name in form["fields"]:
+        if name not in existing:
+            pairs.append((name, _FORM_VALUE))
+            existing.add(name)
+    return urllib.parse.urlunsplit(
+        (parsed.scheme, parsed.netloc, parsed.path, urllib.parse.urlencode(pairs), "")
+    )
+
+
+def crawl(session, seed, depth=2, timeout=10, max_pages=100, verbose=0,
+          controller=None, verify_tls=True, extra_hosts=None):
+    """BFS crawl within the seed origin and explicitly allowed hostnames.
+
+    Returns a de-duplicated list of URLs carrying query parameters. GET form fields
+    are represented as harmless ``xssion`` query values for the scanner to replace.
+    POST forms are intentionally skipped; pass their action URL and ``--method POST``
+    explicitly when testing a POST endpoint.
     """
-    seen_pages = set()
-    param_urls = {}   # url-without-query-value -> full url
-    queue = deque([(seed, 0)])
+    scope.parse_http_url(seed, "seed URL")
+    if depth < 0:
+        raise ValueError("depth must be zero or greater")
+    if max_pages < 1:
+        raise ValueError("max_pages must be at least one")
 
-    def _record(u):
-        parsed = urllib.parse.urlparse(u)
+    seen_pages = set()
+    param_urls = {}
+    queue = deque([(_clean_url(seed), 0)])
+
+    def _record(url):
+        parsed = urllib.parse.urlsplit(url)
         if parsed.query:
-            key = parsed._replace(query=urllib.parse.urlparse(u).query).geturl()
-            # de-dup by (path, sorted param names)
-            names = tuple(sorted(urllib.parse.parse_qs(parsed.query).keys()))
-            dedup_key = (parsed.path, names)
-            param_urls.setdefault(dedup_key, u)
+            names = tuple(sorted(urllib.parse.parse_qs(
+                parsed.query, keep_blank_values=True).keys()))
+            dedup_key = (parsed.scheme.lower(), parsed.netloc.lower(), parsed.path, names)
+            param_urls.setdefault(dedup_key, url)
 
     _record(seed)
 
     while queue and len(seen_pages) < max_pages:
-        url, d = queue.popleft()
-        if url in seen_pages or d > depth:
+        url, current_depth = queue.popleft()
+        url = _clean_url(url)
+        if url in seen_pages or current_depth > depth:
             continue
+        if not scope.is_in_scope(seed, url, extra_hosts=extra_hosts):
+            continue
+        if controller is not None and controller.exhausted:
+            break
         seen_pages.add(url)
-        try:
-            r = session.get(url, timeout=timeout, verify=False)
-        except Exception:
+        response = http.fetch(session, url, timeout=timeout, controller=controller,
+                              verify_tls=verify_tls)
+        if response is None:
             continue
-        text = getattr(r, "text", "") or ""
-        for raw in _LINK_RE.findall(text):
-            nxt = urllib.parse.urljoin(url, raw)
-            if not nxt.startswith(("http://", "https://")):
+
+        parser = _PageParser()
+        try:
+            parser.feed(getattr(response, "text", "") or "")
+            parser.close()
+            parser.finish()
+        except Exception:
+            # Malformed HTML should not prevent scanning the other discovered pages.
+            pass
+
+        candidates = list(parser.links)
+        for form in parser.forms:
+            if form["method"] == "get":
+                candidate = _form_url(url, form)
+                if candidate:
+                    candidates.append(candidate)
+            elif verbose >= 1:
+                print(f"[crawl] skipped POST form at {url}; use --method POST explicitly")
+
+        for raw in candidates:
+            candidate = _clean_url(urllib.parse.urljoin(url, raw))
+            if not candidate.startswith(("http://", "https://")):
                 continue
-            if not _same_host(seed, nxt):
+            if not scope.is_in_scope(seed, candidate, extra_hosts=extra_hosts):
+                if verbose >= 2:
+                    print(f"[crawl] out of scope: {candidate}")
                 continue
-            _record(nxt)
-            if nxt not in seen_pages and d + 1 <= depth:
-                queue.append((nxt, d + 1))
+            _record(candidate)
+            if candidate not in seen_pages and current_depth + 1 <= depth:
+                queue.append((candidate, current_depth + 1))
+
         if verbose >= 1:
-            print(f"[crawl] {url} (depth {d}) -> {len(param_urls)} param-URLs so far")
+            print(f"[crawl] {url} (depth {current_depth}) -> "
+                  f"{len(param_urls)} parameterized URL(s) so far")
 
     return list(param_urls.values())

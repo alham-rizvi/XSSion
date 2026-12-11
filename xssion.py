@@ -1,27 +1,27 @@
 #!/usr/bin/env python3
-"""XSSion v4 — Advanced XSS Scanner (Reflected / Stored / DOM / Blind) + bypass engine."""
+"""XSSion v4.1: authorized XSS scanning with bounded, scope-aware requests."""
 
-import sys
 import argparse
+import os
+import sys
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from threading import Lock
 
 from termcolor import colored
 
 from utils import http, waf as wafmod, context as ctxmod, payloads as plmod
-from utils import detectors, browser, crawler
+from utils import detectors, browser, crawler, scope
 from utils.printer import Reporter
 
-VERSION = "4.0"
+VERSION = "4.1.0"
 
 
 def banner():
     print(colored(r"""
       __            ___           ___                        ___           ___
      |  |\         /  /\         /  /\           ___        /  /\         /  /\
-     |  |:|       /  /::\       /  /::\         /__/\      /  /::\       /  /::|
-     |  |:|      /__/:/\:\     /__/:/\:\        \__\:\    /  /:/\:\     /  /:|:|
+     |  |:|       /  /::\       /  /::\         /__/\      /  /::\       /  /:|:|
+     |  |:|      /__/:/\:\     /__/:/\:\        \__\:\    /  /:/\:\     /  /:/|:|
      |__|:|__   _\_ \:\ \:\   _\_ \:\ \:\       /  /::\  /  /:/  \:\   /  /:/|:|__
  ____/__/::::\ /__/\ \:\ \:\ /__/\ \:\ \:\   __/  /:/\/ /__/:/ \__\:\ /__/:/ |:| /\
  \__\::::/~~~~ \  \:\ \:\_\/ \  \:\ \:\_\/  /__/\/:/~~  \  \:\ /  /:/ \__\/  |:|/:/
@@ -30,32 +30,29 @@ def banner():
     |__|:|        \  \::/       \  \::/       \__\/        \  \::/        /__/:/
      \__\|         \__\/         \__\/                      \__\/         \__\/
 
-        XSSion v4 – Advanced XSS Scanner + Bypass Engine
+        XSSion v4.1 - Authorized XSS Scanner
         Made by: @alhamrizvii
 """, "red"))
 
 
 def show_features():
     banner()
-    print(colored("\n[ XSSion v4 – Features ]\n", "green"))
+    print(colored("\n[ XSSion v4.1 - Features ]\n", "green"))
     feats = [
-        "Concurrent scanning (thread pool) + connection pooling",
-        "Probe-first engine (only fires payloads at reflecting params)",
-        "Context-aware reflection (html / attribute / script / comment)",
-        "Smart context-tailored payload generation",
-        "WAF fingerprint (Cloudflare/Akamai/AWS/Imperva/F5/...) + auto-throttle",
-        "Bypass mutations: case-swap, comment/slash/newline, viable encodings",
-        "Charset/encoding reflection probe (detects what the app decodes)",
-        "Reflected XSS detection (escaped-echo false-positive filter)",
-        "Stored/persistent XSS (inject here, detect on other pages)",
-        "DOM XSS static analysis (source -> sink)",
-        "Headless execution confirmation (Playwright) -> [CONFIRMED]",
-        "Crawler + parameter discovery (--crawl)",
-        "Blind XSS (callback) + header injection",
-        "Verbose levels (-v/-vv), text + JSON output",
+        "Concurrent scanning with pooled HTTP connections",
+        "Global request pacing and a hard request budget",
+        "Same-origin crawling, exact-host allowlists, and GET form discovery",
+        "Reflection context detection and escaped-echo filtering",
+        "Context-aware test payload generation and configurable caps",
+        "Optional WAF identification with conservative auto-throttling",
+        "Stored XSS checks and DOM source-to-sink heuristics",
+        "Optional headless execution confirmation with Playwright",
+        "TLS certificate verification by default; --insecure is opt-in",
+        "Text, JSON, spreadsheet-safe CSV, and SARIF 2.1.0 reports",
+        "Verbose output, custom headers, and GET/POST requests",
     ]
-    for f in feats:
-        print(colored("  ✔ " + f, "cyan"))
+    for feature in feats:
+        print(colored("  ✔ " + feature, "cyan"))
     print(colored(f"\nVersion: {VERSION}", "yellow"))
     sys.exit(0)
 
@@ -64,30 +61,40 @@ def build_parser():
     p = argparse.ArgumentParser(usage="xssion -u <url> -p <payloads.txt> [options]")
     p.add_argument("-u", "--url", help="Target URL with parameters")
     p.add_argument("-p", "--payloads", help="Payload file")
-    p.add_argument("-t", "--timeout", type=int, default=10, help="Request timeout (s)")
+    p.add_argument("-t", "--timeout", type=float, default=10,
+                   help="Request timeout in seconds (default: 10)")
     p.add_argument("-b", "--blind", help="Blind XSS callback URL")
-    p.add_argument("--delay", type=float, default=0, help="Delay between requests (s)")
+    p.add_argument("--delay", type=float, default=0,
+                   help="Global minimum interval between HTTP request starts (seconds)")
+    p.add_argument("--max-requests", type=int, default=1000,
+                   help="Hard cap across scanner HTTP requests (default: 1000, 0 = unlimited)")
     p.add_argument("--method", choices=["GET", "POST"], default="GET", help="HTTP method")
-    p.add_argument("--threads", type=int, default=20, help="Concurrent workers")
+    p.add_argument("--threads", type=int, default=20, help="Concurrent workers (1-64)")
     p.add_argument("--headers", action="store_true", help="Inject blind payload into headers")
     p.add_argument("-H", "--header", action="append", default=[],
                    help="Custom header 'Name: Value' (repeatable)")
     p.add_argument("--cookie", help="Cookie header value")
+    p.add_argument("--scope-host", action="append", default=[], metavar="HOST",
+                   help="Allow crawling/checking this exact additional hostname (repeatable)")
+    p.add_argument("--insecure", action="store_true",
+                   help="Disable TLS certificate verification (not recommended)")
     # advanced detection
     p.add_argument("--dom", action="store_true", help="DOM XSS static analysis")
     p.add_argument("--stored-url", action="append", default=[],
-                   help="URL(s) to check for stored payloads (repeatable)")
+                   help="URL(s) to check for stored payloads (repeatable, must be in scope)")
     p.add_argument("--confirm", action="store_true",
                    help="Confirm execution with headless browser (Playwright)")
     p.add_argument("--headless-timeout", type=int, default=7000,
-                   help="Headless navigation timeout (ms)")
+                   help="Headless navigation timeout in ms (default: 7000)")
     p.add_argument("--crawl", action="store_true", help="Crawl & discover parameters")
-    p.add_argument("--depth", type=int, default=2, help="Crawl depth")
-    # bypass
+    p.add_argument("--depth", type=int, default=2, help="Crawl depth (default: 2)")
+    p.add_argument("--max-pages", type=int, default=100,
+                   help="Maximum pages fetched during crawling (default: 100)")
+    # optional tuning
     p.add_argument("--no-waf", action="store_true", help="Disable WAF detection/tuning")
-    p.add_argument("--no-mutate", action="store_true", help="Disable bypass mutations")
+    p.add_argument("--no-mutate", action="store_true", help="Disable payload mutations")
     p.add_argument("--max-variants", type=int, default=6,
-                   help="Max bypass variants per payload (0 = unlimited)")
+                   help="Max variants per payload (default: 6, 0 = unlimited)")
     p.add_argument("--max-payloads", type=int, default=0,
                    help="Cap total payloads per parameter (0 = unlimited)")
     p.add_argument("--no-charset", action="store_true", help="Disable charset probe")
@@ -96,30 +103,80 @@ def build_parser():
     # output
     p.add_argument("-o", "--output", default="XSSionv4_results.txt", help="Text output file")
     p.add_argument("--json", help="JSON output file")
+    p.add_argument("--csv", help="CSV output file (spreadsheet formula prefixes are neutralized)")
+    p.add_argument("--sarif", help="SARIF 2.1.0 output file for code-scanning tools")
     p.add_argument("-v", "--verbose", action="count", default=0, help="Verbose (-v/-vv)")
-    p.add_argument("--features", action="store_true", help="Show features")
+    p.add_argument("--features", action="store_true", help="Show feature list")
     p.add_argument("--no-banner", action="store_true", help="Hide banner")
+    p.add_argument("--version", action="version", version=f"XSSion {VERSION}")
     return p
 
 
+def _validate_args(args, parser):
+    """Validate user input before creating a session or sending a request."""
+    if not args.url or not args.payloads:
+        parser.error("both --url and --payloads are required")
+    for name, value in (("timeout", args.timeout), ("headless-timeout", args.headless_timeout)):
+        if value <= 0:
+            parser.error(f"--{name} must be greater than zero")
+    if args.threads < 1 or args.threads > 64:
+        parser.error("--threads must be between 1 and 64")
+    if args.delay < 0:
+        parser.error("--delay must be zero or greater")
+    if args.max_requests < 0:
+        parser.error("--max-requests must be zero or greater")
+    if args.depth < 0 or args.depth > 20:
+        parser.error("--depth must be between 0 and 20")
+    if args.max_pages < 1:
+        parser.error("--max-pages must be at least 1")
+    if args.max_variants < 0 or args.max_payloads < 0:
+        parser.error("--max-variants and --max-payloads must be zero or greater")
+    if not os.path.isfile(args.payloads):
+        parser.error(f"payload file not found: {args.payloads}")
+    for header in args.header:
+        if ":" not in header or not header.split(":", 1)[0].strip():
+            parser.error(f"invalid header {header!r}; expected 'Name: Value'")
+
+    try:
+        scope.parse_http_url(args.url, "target URL")
+        allowed_hosts = {scope.normalize_host(host) for host in args.scope_host}
+        if args.blind:
+            scope.parse_http_url(args.blind, "blind callback URL")
+        for stored_url in args.stored_url:
+            scope.parse_http_url(stored_url, "stored URL")
+            if not scope.is_in_scope(args.url, stored_url, extra_hosts=allowed_hosts):
+                parser.error(
+                    f"stored URL is outside the target scope: {stored_url}. "
+                    "Use --scope-host HOST only when you are authorized to include it."
+                )
+    except ValueError as exc:
+        parser.error(str(exc))
+    return allowed_hosts
+
+
 def main():
-    args = build_parser().parse_args()
+    parser = build_parser()
+    args = parser.parse_args()
     if args.features:
         show_features()
-    if not args.url or not args.payloads:
-        banner()
-        build_parser().print_help()
-        sys.exit(1)
+    allowed_hosts = _validate_args(args, parser)
+
     if not args.no_banner:
         banner()
 
     rep = Reporter(verbose=args.verbose)
-
-    with open(args.payloads, "r", errors="ignore") as fh:
-        base_payloads = [x.strip() for x in fh if x.strip()]
+    try:
+        with open(args.payloads, "r", errors="ignore") as fh:
+            base_payloads = [line.strip() for line in fh if line.strip()]
+    except OSError as exc:
+        parser.error(f"could not read payload file: {exc}")
+    if not base_payloads:
+        parser.error("payload file contains no non-empty payloads")
 
     extra_headers = http.parse_headers(args.header, args.cookie)
     session = http.build_session(args.threads, extra_headers)
+    verify_tls = not args.insecure
+    controller = http.RequestController(args.max_requests, delay=args.delay)
 
     # ---- target discovery ----
     targets = []  # list of (url, params_dict)
@@ -129,191 +186,240 @@ def main():
         targets.append((args.url, seed_params))
 
     if args.crawl:
-        rep.info("Crawling for parameters (depth %d)..." % args.depth)
-        discovered = crawler.crawl(session, args.url, depth=args.depth,
-                                   timeout=args.timeout, verbose=args.verbose)
-        for u in discovered:
-            pr = urllib.parse.urlparse(u)
-            ps = urllib.parse.parse_qs(pr.query, keep_blank_values=True)
-            if ps and not any(u == t[0] for t in targets):
-                targets.append((u, ps))
+        rep.info("Crawling for parameters (depth %d, page cap %d)..."
+                 % (args.depth, args.max_pages))
+        discovered = crawler.crawl(
+            session, args.url, depth=args.depth, max_pages=args.max_pages,
+            timeout=args.timeout, verbose=args.verbose, controller=controller,
+            verify_tls=verify_tls, extra_hosts=allowed_hosts,
+        )
+        for url in discovered:
+            parsed = urllib.parse.urlparse(url)
+            params = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
+            if params and not any(url == target[0] for target in targets):
+                targets.append((url, params))
         rep.good("Discovered %d parameterized URL(s)" % len(targets))
 
     if not targets:
         rep.bad("No parameters found (URL has none and --crawl found none).")
         sys.exit(1)
 
-    # ---- WAF detection / tuning ----
+    # ---- WAF identification and conservative tuning ----
     threads, delay = args.threads, args.delay
     waf = None
-    if not args.no_waf:
-        rep.info("Fingerprinting WAF...")
-        waf = wafmod.fingerprint(session, targets[0][0], targets[0][1], args.timeout)
+    if not args.no_waf and not controller.exhausted:
+        rep.info("Identifying WAF signals...")
+        waf = wafmod.fingerprint(session, targets[0][0], targets[0][1],
+                                 args.timeout, controller=controller,
+                                 verify_tls=verify_tls)
         if waf["detected"]:
-            rep.warn("WAF detected: %s%s" %
+            rep.warn("WAF signal detected: %s%s" %
                      (waf["name"], " (blocking)" if waf["blocked"] else ""))
             threads, delay = wafmod.throttle_profile(waf, threads, delay)
-            rep.info("Auto-tuned: threads=%d delay=%.1fs" % (threads, delay))
+            controller.set_delay(delay)
+            rep.info("Auto-tuned pacing: threads=%d delay=%.1fs" % (threads, delay))
         else:
-            rep.good("No WAF fingerprinted")
+            rep.good("No WAF signal detected")
 
-    # ---- info banner ----
-    print(colored("[+] Targets     :", "green"), len(targets))
-    print(colored("[+] Base payload:", "green"), len(base_payloads))
-    print(colored("[+] Method      :", "green"), args.method)
-    print(colored("[+] Threads     :", "green"), threads)
-    print(colored("[+] Mutations   :", "green"), "off" if args.no_mutate else "on")
-    print(colored("[+] Confirm(hdls):", "green"),
-          ("on" if browser.available() else "unavailable")
-          if args.confirm else "off")
+    print(colored("[+] Targets       :", "green"), len(targets))
+    print(colored("[+] Base payloads :", "green"), len(base_payloads))
+    print(colored("[+] Method        :", "green"), args.method)
+    print(colored("[+] Threads       :", "green"), threads)
+    print(colored("[+] Request budget:", "green"),
+          "unlimited" if args.max_requests == 0 else args.max_requests)
+    print(colored("[+] TLS verify    :", "green"), "off" if args.insecure else "on")
+    print(colored("[+] Mutations     :", "green"), "off" if args.no_mutate else "on")
+    print(colored("[+] Confirm       :", "green"),
+          ("on" if browser.available() else "unavailable") if args.confirm else "off")
     print(colored("-" * 64, "red"))
-
-    lock = Lock()
-    stats = {"sent": 0}
 
     # ---- per-target scan ----
     for url, params in targets:
+        if controller.exhausted:
+            break
         rep.info("Scanning %s" % url)
         for param in params:
+            if controller.exhausted:
+                break
             # charset probe
             charset_info = None
             if not args.no_charset:
-                charset_info = ctxmod.charset_probe(session, url, params, param, args.timeout)
-                viable = [k for k, ok in charset_info.items() if ok]
+                charset_info = ctxmod.charset_probe(
+                    session, url, params, param, args.timeout,
+                    controller=controller, verify_tls=verify_tls,
+                )
+                viable = [name for name, ok in charset_info.items() if ok]
                 if viable:
                     rep.v(1, "    [charset] viable encodings: %s" % ", ".join(viable), "cyan")
 
             # reflection probe -> context
             contexts = []
-            if not args.no_probe:
+            if not args.no_probe and not controller.exhausted:
                 marker = ctxmod.rand_marker()
-                r = http.send(session, url, params, param, marker,
-                              method=args.method, timeout=args.timeout, delay=delay)
-                if r is not None and marker in (getattr(r, "text", "") or ""):
-                    contexts = ctxmod.reflection_context(marker, r.text)
+                response = http.send(
+                    session, url, params, param, marker,
+                    method=args.method, timeout=args.timeout, controller=controller,
+                    verify_tls=verify_tls,
+                )
+                if response is not None and marker in (getattr(response, "text", "") or ""):
+                    contexts = ctxmod.reflection_context(marker, response.text)
                     rep.good("Param '%s' reflects (context=%s)" %
                              (param, ",".join(contexts) or "?"))
                 else:
                     rep.v(1, "    [no-reflect] %s" % param, "cyan")
-                    if not args.no_smart:
-                        contexts = []  # still try smart payloads below
-                    else:
+                    if args.no_smart:
                         continue
+            if controller.exhausted:
+                break
 
-            # build payload set (file ∪ smart) then mutate for bypass
-            smart_ctx = contexts if not args.no_smart else []
-            pset, dropped = plmod.expand(base_payloads, smart_ctx, waf=waf,
-                                         charset_info=charset_info,
-                                         mutate_on=not args.no_mutate,
-                                         max_variants=args.max_variants,
-                                         max_total=args.max_payloads)
-
-            rep.v(1, "    [payloads] %d for param '%s'" % (len(pset), param), "cyan")
+            # build payload set (file + context-specific checks + configured mutations)
+            smart_contexts = contexts if not args.no_smart else []
+            payload_set, dropped = plmod.expand(
+                base_payloads, smart_contexts, waf=waf,
+                charset_info=charset_info, mutate_on=not args.no_mutate,
+                max_variants=args.max_variants, max_total=args.max_payloads,
+            )
+            rep.v(1, "    [payloads] %d for param '%s'" % (len(payload_set), param), "cyan")
             if dropped:
                 rep.warn("capped payloads for '%s': %d dropped (--max-payloads=%d)"
                          % (param, dropped, args.max_payloads))
 
-            def scan_job(pl, _param=param, _url=url, _params=params):
-                r = http.send(session, _url, _params, _param, pl,
-                              method=args.method, timeout=args.timeout, delay=delay)
-                with lock:
-                    stats["sent"] += 1
-                if r is None:
+            def scan_job(payload, _param=param, _url=url, _params=params):
+                response = http.send(
+                    session, _url, _params, _param, payload,
+                    method=args.method, timeout=args.timeout, controller=controller,
+                    verify_tls=verify_tls,
+                )
+                if response is None:
                     return None
-                # WAF auto-backoff on block status
-                if getattr(r, "status_code", 200) in (403, 429, 406):
+                if getattr(response, "status_code", 200) in (403, 429, 406):
                     return None
-                hit, ctx = detectors.reflected(pl, getattr(r, "text", "") or "")
+                hit, contexts_found = detectors.reflected(
+                    payload, getattr(response, "text", "") or "")
                 if hit:
-                    tgt = http.target_url(_url, _params, _param, pl)
-                    return {"param": _param, "payload": pl,
-                            "context": ",".join(ctx) or "html", "url": tgt}
+                    target = http.target_url(_url, _params, _param, payload)
+                    return {"param": _param, "payload": payload,
+                            "context": ",".join(contexts_found) or "html", "url": target}
                 return None
 
-            with ThreadPoolExecutor(max_workers=threads) as ex:
-                futures = [ex.submit(scan_job, pl) for pl in pset]
-                for fut in as_completed(futures):
-                    res = fut.result()
-                    if res:
-                        with lock:
-                            rep.add("REFLECTED", res["param"], res["payload"],
-                                    res["url"], detail="context=" + res["context"])
+            with ThreadPoolExecutor(max_workers=threads) as executor:
+                futures = [executor.submit(scan_job, payload) for payload in payload_set]
+                for future in as_completed(futures):
+                    result = future.result()
+                    if result:
+                        rep.add("REFLECTED", result["param"], result["payload"],
+                                result["url"], detail="context=" + result["context"])
 
     # ---- stored XSS ----
-    if args.stored_url:
+    if args.stored_url and not controller.exhausted:
         rep.info("Checking for stored XSS across %d URL(s)..." % len(args.stored_url))
         for url, params in targets:
             for param in params:
-                hits = detectors.stored(session, url, params, param,
-                                        args.stored_url, method=args.method,
-                                        timeout=args.timeout)
-                for h in hits:
-                    rep.add("STORED", param, h["payload"], h["found_at"],
-                            detail="marker=%s injected via %s" % (h["marker"], url))
+                if controller.exhausted:
+                    break
+                hits = detectors.stored(
+                    session, url, params, param, args.stored_url,
+                    method=args.method, timeout=args.timeout, controller=controller,
+                    verify_tls=verify_tls,
+                )
+                for hit in hits:
+                    rep.add("STORED", param, hit["payload"], hit["found_at"],
+                            detail="marker=%s injected via %s" % (hit["marker"], url))
 
     # ---- DOM static analysis ----
-    if args.dom:
+    if args.dom and not controller.exhausted:
         rep.info("Running DOM XSS static analysis...")
         for url, params in targets:
-            try:
-                r = session.get(url, timeout=args.timeout, verify=False)
-                dom = detectors.dom_static(getattr(r, "text", "") or "")
-            except Exception:
+            if controller.exhausted:
+                break
+            response = http.fetch(session, url, timeout=args.timeout,
+                                  controller=controller, verify_tls=verify_tls)
+            if response is None:
                 continue
+            dom = detectors.dom_static(getattr(response, "text", "") or "")
             if dom["vulnerable"]:
                 rep.add("DOM", next(iter(params), "-"), "(static analysis)", url,
                         detail="sources=%s sinks=%s" % (dom["sources"], dom["sinks"]))
             elif dom["sinks"]:
-                rep.v(1, "    [dom] sinks but no source @ %s: %s" % (url, dom["sinks"]), "cyan")
+                rep.v(1, "    [dom] sinks but no source @ %s: %s"
+                      % (url, dom["sinks"]), "cyan")
 
     # ---- headless execution confirmation ----
     if args.confirm:
         if not browser.available():
-            rep.warn("Headless confirm unavailable — %s" % browser.INSTALL_HINT)
+            rep.warn("Headless confirmation unavailable: %s" % browser.INSTALL_HINT)
         else:
-            rep.info("Confirming execution with headless browser...")
-            candidates = [f for f in list(rep.findings)
-                          if f["type"] in ("REFLECTED", "DOM")]
-            for f in candidates:
-                res = browser.confirm(f["url"], timeout_ms=args.headless_timeout,
-                                      headers=extra_headers)
-                if res.get("executed"):
-                    rep.add("CONFIRMED", f["param"], f["payload"], f["url"],
-                            detail="signals=%s" % res["signals"])
-                elif res.get("error"):
-                    rep.v(1, "    [confirm] %s -> %s" % (f["url"], res["error"]), "cyan")
+            rep.info("Confirming candidate execution with a scoped headless browser...")
+            candidates = [finding for finding in list(rep.findings)
+                          if finding["type"] in ("REFLECTED", "DOM")]
+            for finding in candidates:
+                if controller.exhausted:
+                    break
+                result = browser.confirm(
+                    finding["url"], timeout_ms=args.headless_timeout,
+                    headers=extra_headers, controller=controller,
+                    scope_seed=args.url, extra_hosts=allowed_hosts,
+                    verify_tls=verify_tls,
+                )
+                if result.get("executed"):
+                    rep.add("CONFIRMED", finding["param"], finding["payload"],
+                            finding["url"], detail="signals=%s" % result["signals"])
+                elif result.get("error"):
+                    rep.v(1, "    [confirm] %s -> %s"
+                          % (finding["url"], result["error"]), "cyan")
 
     # ---- blind XSS ----
-    if args.blind:
-        rep.info("Sending blind XSS payloads...")
+    if args.blind and not controller.exhausted:
+        rep.info("Sending blind XSS test markers...")
         blind_payload = f'"><script src={args.blind}></script>'
-        hdrs = {"User-Agent": blind_payload, "Referer": blind_payload} if args.headers else None
+        header_payloads = {"User-Agent": blind_payload, "Referer": blind_payload} \
+            if args.headers else None
+        sent = 0
         for url, params in targets:
             for param in params:
-                http.send(session, url, params, param, blind_payload,
-                          method=args.method, timeout=args.timeout, extra_headers=hdrs)
-            rep.add("BLIND", "-", blind_payload, url, detail="callback=" + args.blind)
+                if controller.exhausted:
+                    break
+                response = http.send(
+                    session, url, params, param, blind_payload, method=args.method,
+                    timeout=args.timeout, extra_headers=header_payloads,
+                    controller=controller, verify_tls=verify_tls,
+                )
+                sent += response is not None
+        if sent:
+            rep.add("BLIND", "-", blind_payload, args.url,
+                    detail="callback=" + args.blind)
 
-    # ---- output ----
-    if rep.findings:
+    # Write requested reports even when there are no findings, so a zero-result
+    # scan cannot leave stale results from an older run.
+    report_paths = []
+    if args.output:
         rep.write_text(args.output)
-        if args.json:
-            rep.write_json(args.json)
+        report_paths.append(args.output)
+    if args.json:
+        rep.write_json(args.json)
+        report_paths.append(args.json)
+    if args.csv:
+        rep.write_csv(args.csv)
+        report_paths.append(args.csv)
+    if args.sarif:
+        rep.write_sarif(args.sarif, version=VERSION)
+        report_paths.append(args.sarif)
 
     # ---- summary ----
     counts = rep.counts()
     print(colored("-" * 64, "red"))
     print(colored("[✓] Scan completed", "green"))
-    print(colored("[✓] Requests    :", "green"), stats["sent"])
+    print(colored("[✓] Requests    :", "green"), controller.count)
+    if controller.exhausted:
+        rep.warn("Request budget exhausted; remaining checks were skipped.")
     if waf and waf.get("detected"):
-        print(colored("[✓] WAF         :", "green"), waf["name"])
+        print(colored("[✓] WAF signal  :", "green"), waf["name"])
     for kind in ("CONFIRMED", "STORED", "REFLECTED", "DOM", "BLIND"):
         if counts.get(kind):
             print(colored("[✓] %-11s:" % kind, "green"), counts[kind])
-    if rep.findings:
-        print(colored("[✓] Results     :", "green"),
-              args.output + (f" , {args.json}" if args.json else ""))
-    else:
+    if report_paths:
+        print(colored("[✓] Reports     :", "green"), ", ".join(report_paths))
+    if not rep.findings:
         print(colored("[i] No findings.", "yellow"))
 
 
