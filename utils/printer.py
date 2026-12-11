@@ -1,4 +1,4 @@
-"""Reporting: colored/verbose printing, severity ordering, and report exports.
+"""Reporting: plain-text console output, severity ordering, and report exports.
 
 Kept as printer.py for backwards-compatibility; also importable as utils.reporter.
 """
@@ -6,12 +6,7 @@ Kept as printer.py for backwards-compatibility; also importable as utils.reporte
 import csv
 import json
 
-from termcolor import colored
-
 SEVERITY = {"CONFIRMED": 0, "STORED": 1, "REFLECTED": 2, "DOM": 3, "BLIND": 4}
-_COLOR = {"CONFIRMED": "red", "STORED": "red", "REFLECTED": "red",
-          "DOM": "magenta", "BLIND": "blue"}
-
 _SARIF_RULES = {
     "CONFIRMED": {
         "level": "error", "name": "Confirmed cross-site scripting",
@@ -56,33 +51,30 @@ class Reporter:
 
     # ---- verbose-aware log helpers ----
     def info(self, msg):
-        print(colored("[*] " + msg, "cyan"))
+        print("[*] " + str(msg))
 
     def good(self, msg):
-        print(colored("[+] " + msg, "green"))
+        print("[+] " + str(msg))
 
     def warn(self, msg):
-        print(colored("[!] " + msg, "yellow"))
+        print("[!] " + str(msg))
 
     def bad(self, msg):
-        print(colored("[-] " + msg, "red"))
+        print("[-] " + str(msg))
 
-    def v(self, level, msg, color=None):
+    def v(self, level, msg):
         if self.verbose >= level:
-            print(colored(msg, color) if color else msg)
+            print(str(msg))
 
     # ---- findings ----
     def add(self, ftype, param, payload, url, detail=""):
         finding = {"type": ftype, "param": param, "payload": payload,
                    "url": url, "detail": detail}
         self.findings.append(finding)
-        color = _COLOR.get(ftype, "red")
-        print(colored(f"[{ftype}] ", color) +
-              colored(f"param={param} ", "yellow") +
-              colored(url, "magenta"))
+        print(f"[{ftype}] param={param} {url}")
         if detail:
-            print(colored("    " + detail, "yellow"))
-        self.v(1, "    payload: " + payload, "white")
+            print("    " + str(detail))
+        self.v(1, "    payload: " + payload)
         return finding
 
     def counts(self):
@@ -179,16 +171,16 @@ class Reporter:
 
 # ---- legacy module-level helpers (backwards compatibility) ----
 def info(msg):
-    print(colored("[*] " + msg, "cyan"))
+    print("[*] " + str(msg))
 
 
 def good(msg):
-    print(colored("[+] " + msg, "green"))
+    print("[+] " + str(msg))
 
 
 def bad(msg):
-    print(colored("[-] " + msg, "red"))
+    print("[-] " + str(msg))
 
 
 def reflected(payload):
-    print(colored("[REFLECTED] ", "red") + payload)
+    print("[REFLECTED] " + str(payload))

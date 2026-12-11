@@ -127,13 +127,15 @@ def mutate(payload, waf=None, charset_info=None, aggressive=False, max_variants=
 
 
 def expand(base_payloads, contexts, waf=None, charset_info=None, mutate_on=True,
-           max_variants=0, max_total=0):
+           max_variants=0, max_total=0, smart_on=True):
     """Full payload set: (file payloads ∪ smart_payloads) then mutated for bypass.
 
     Returns (payload_list, dropped_count) so the caller can report truncation.
     `max_variants` caps variants per payload; `max_total` caps the whole set.
+    Set `smart_on=False` to use only the caller-provided payload file.
     """
-    combined = list(dict.fromkeys(list(base_payloads) + smart_payloads(contexts)))
+    smart = smart_payloads(contexts) if smart_on else []
+    combined = list(dict.fromkeys(list(base_payloads) + smart))
     if not mutate_on:
         dropped = max(0, len(combined) - max_total) if max_total else 0
         if max_total:

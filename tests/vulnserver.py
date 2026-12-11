@@ -37,6 +37,12 @@ class Handler(BaseHTTPRequestHandler):
         q = urllib.parse.parse_qs(u.query, keep_blank_values=True)
         path = u.path
 
+        if path == "/status/429":
+            return self._send("rate limited", 429, {"Retry-After": "2"})
+
+        if path == "/status/404":
+            return self._send("not found", 404)
+
         if path == "/waf":
             decoded = urllib.parse.unquote(u.query).lower()
             cf = {"CF-RAY": "deadbeef-LHR", "Server": "cloudflare"}

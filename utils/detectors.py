@@ -53,7 +53,7 @@ def stored(session, url, params, param, check_urls, method="GET", timeout=10,
 
     hits = []
     for cu in check_urls:
-        if controller is not None and controller.exhausted:
+        if controller is not None and controller.halted:
             break
         r = http.fetch(session, cu, timeout=timeout, controller=controller,
                        verify_tls=verify_tls)

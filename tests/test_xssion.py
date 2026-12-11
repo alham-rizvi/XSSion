@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """End-to-end + unit test suite for XSSion.
 
-Runs anywhere: uses real `requests`/`termcolor` if importable, otherwise falls
-back to the bundled stubs in tests/stubs/. Starts the local vulnerable server,
+Runs anywhere: uses real `requests` if importable, otherwise falls back to the
+bundled request stub in tests/stubs/. Starts the local vulnerable server,
 runs the scanner as a subprocess, and asserts on the JSON findings.
 
 Usage:  python3 tests/test_xssion.py
@@ -15,6 +15,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 import threading
 import time
@@ -23,10 +24,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 STUBS = os.path.join(HERE, "stubs")
 
-# Prefer real deps; fall back to stubs so the suite runs offline.
+# Prefer real requests; fall back to a stub so the suite runs offline.
 try:
     import requests  # noqa: F401
-    import termcolor  # noqa: F401
     _PYPATH = ROOT
 except Exception:
     _PYPATH = os.pathsep.join([ROOT, STUBS])
@@ -85,7 +85,7 @@ def unit_tests():
     print("[*] Unit tests")
     sys.path.insert(0, _PYPATH.split(os.pathsep)[-1])
     sys.path.insert(0, ROOT)
-    from utils import payloads, detectors, context, http, scope, printer
+    from utils import payloads, detectors, context, http, scope, printer, waf
 
     # mutation cap (per payload)
     m = payloads.mutate("<svg onload=alert(1)>", charset_info={"url": True, "html_entity": True},
@@ -97,6 +97,8 @@ def unit_tests():
     out, dropped = payloads.expand(["<script>alert(1)</script>", "x"], ["html"],
                                    charset_info={"url": True}, max_total=5)
     check("expand caps total", len(out) == 5 and dropped > 0, f"len={len(out)} dropped={dropped}")
+    plain_set, _ = payloads.expand(["base"], ["html"], mutate_on=False, smart_on=False)
+    check("no-smart flag leaves only file payloads", plain_set == ["base"], str(plain_set))
 
     # smart payloads are context-specific
     attr = payloads.smart_payloads(["attribute"])
@@ -126,6 +128,32 @@ def unit_tests():
           sum(grants) == 7 and budget.count == 7,
           f"grants={sum(grants)}, count={budget.count}")
 
+    status_budget = http.RequestController(max_requests=10)
+    status_budget.record_status(404)
+    check("ordinary 404 status does not stop the scan", not status_budget.halted)
+    status_budget.record_status(429)
+    check("429 status stops further requests",
+          status_budget.halted and status_budget.stop_status == 429
+          and not status_budget.acquire())
+    stop_codes = (401, 403, 406, 408, 429, 451, 500, 503, 599)
+
+    def pauses_on(status):
+        controller = http.RequestController(max_requests=10)
+        controller.record_status(status)
+        return controller.halted and controller.stop_status == status
+
+    check("auth, block, rate-limit, and server-error codes pause scanning",
+          all(pauses_on(code) for code in stop_codes))
+    paced = http.RequestController(max_requests=10, delay=0.1)
+    check("first paced request is admitted", paced.acquire())
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        waiting_request = pool.submit(paced.acquire)
+        time.sleep(0.02)
+        paced.record_status(429)
+        waiting_allowed = waiting_request.result(timeout=2)
+    check("block response cancels paced reservations",
+          not waiting_allowed and paced.count == 1)
+
     # same-origin scope and explicit additional host allowlist
     check("scope allows seed origin",
           scope.is_in_scope("https://example.test/a", "https://example.test/b"))
@@ -140,6 +168,43 @@ def unit_tests():
     except ValueError:
         invalid_url_rejected = True
     check("scope rejects non-HTTP URLs", invalid_url_rejected)
+
+    # WAF signatures are passive, evidence-backed, and conservative
+    class FakeResponse:
+        def __init__(self, headers=None, status=200, text=""):
+            self.headers = headers or {}
+            self.status_code = status
+            self.text = text
+
+    cloudflare = waf.identify_response(FakeResponse(
+        {"CF-RAY": "abc123", "Server": "cloudflare"}, text="ok"))
+    check("Cloudflare fingerprint reports evidence and confidence",
+          cloudflare["name"] == "Cloudflare" and cloudflare["confidence"] == "high"
+          and len(cloudflare["evidence"]) >= 2)
+    aws = waf.identify_response(FakeResponse(
+        {"x-amzn-waf-action": "challenge"}, text=""))
+    check("AWS WAF header fingerprint is recognized", aws["name"] == "AWS WAF")
+    generic_block = waf.identify_response(FakeResponse(status=403, text="forbidden"))
+    check("unknown 403 is a block signal, not a vendor fingerprint",
+          generic_block["blocked"] and not generic_block["detected"])
+    neutral = waf.identify_response(FakeResponse({"Server": "nginx"}, text="ok"))
+    check("ordinary server headers do not create a WAF false positive",
+          not neutral["detected"] and not neutral["blocked"])
+
+    class RecordingSession:
+        def __init__(self, response):
+            self.response = response
+            self.urls = []
+
+        def get(self, url, **kwargs):
+            self.urls.append(url)
+            return self.response
+
+    recording = RecordingSession(FakeResponse({"CF-RAY": "abc123"}, text="ok"))
+    waf.fingerprint(recording, "https://example.test/?q=seed", {"q": ["seed"]})
+    query_sent = urllib.parse.parse_qs(urllib.parse.urlsplit(recording.urls[0]).query)
+    check("WAF fingerprint uses one benign request without attack-shaped payload",
+          len(recording.urls) == 1 and query_sent.get("q") == ["xssionbenign"])
 
     # output formats are valid, overwrite-safe, and spreadsheet-safe
     reporter = printer.Reporter()
@@ -239,6 +304,24 @@ def e2e_tests(env):
                        "--no-probe", "--max-requests", "3", "--max-variants", "2"], env)
     check("request budget caps scanner traffic", "Requests    : 3" in out, out[-300:])
     check("request budget exhaustion is explicit", "Request budget exhausted" in out)
+
+    # 8b. report non-blocking statuses, but pause after throttling/block statuses
+    _, out = run_scan(["-u", f"{BASE}/status/404?q=test", "--no-waf",
+                       "--no-charset", "--no-probe", "--no-smart", "--no-mutate",
+                       "--max-payloads", "2", "--threads", "1"], env)
+    check("404 responses are counted without false XSS findings",
+          "HTTP response status counts: 404=2" in out and "No findings" in out)
+    check("ordinary 404 does not trigger the block pause",
+          "Scan paused after HTTP status" not in out)
+
+    _, out = run_scan(["-u", f"{BASE}/status/429?q=test", "--no-waf",
+                       "--no-charset", "--no-probe", "--no-smart", "--no-mutate",
+                       "--max-payloads", "2", "--threads", "1"], env)
+    check("429 responses pause further requests",
+          "HTTP response status counts: 429=1" in out
+          and "Scan paused after HTTP status 429" in out
+          and "Requests    : 1" in out)
+    check("CLI output contains no ANSI color codes", "\x1b[" not in out)
 
     # 9. CLI writes CSV and SARIF reports alongside the legacy text/JSON outputs
     with tempfile.TemporaryDirectory() as tmp:

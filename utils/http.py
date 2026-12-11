@@ -29,11 +29,15 @@ class RequestController:
         self.delay = float(delay)
         self._count = 0
         self._next_start = 0.0
+        self._statuses = {}
+        self._stop_status = None
         self._lock = threading.Lock()
 
     def acquire(self):
         """Reserve one request slot, wait for its global start time, or return False."""
         with self._lock:
+            if self._stop_status is not None:
+                return False
             if self.max_requests and self._count >= self.max_requests:
                 return False
             now = time.monotonic()
@@ -42,6 +46,12 @@ class RequestController:
             self._count += 1
         if wait:
             time.sleep(wait)
+        # Another worker may have seen a blocking response while this request
+        # was waiting for its global pace slot. Cancel the reservation before I/O.
+        with self._lock:
+            if self._stop_status is not None:
+                self._count -= 1
+                return False
         return True
 
     def set_delay(self, delay):
@@ -61,9 +71,43 @@ class RequestController:
         with self._lock:
             return bool(self.max_requests and self._count >= self.max_requests)
 
+    @property
+    def stopped(self):
+        with self._lock:
+            return self._stop_status is not None
+
+    @property
+    def halted(self):
+        with self._lock:
+            return bool(self._stop_status is not None
+                        or (self.max_requests and self._count >= self.max_requests))
+
+    @property
+    def stop_status(self):
+        with self._lock:
+            return self._stop_status
+
+    @property
+    def status_counts(self):
+        with self._lock:
+            return dict(self._statuses)
+
+    def record_status(self, status_code):
+        """Record a response and pause on denial, throttling, or server errors."""
+        try:
+            status_code = int(status_code)
+        except (TypeError, ValueError):
+            return
+        with self._lock:
+            self._statuses[status_code] = self._statuses.get(status_code, 0) + 1
+            should_stop = (status_code in (401, 403, 406, 408, 429, 451)
+                           or 500 <= status_code <= 599)
+            if should_stop and self._stop_status is None:
+                self._stop_status = status_code
+
 
 def build_session(threads=20, headers=None, cookie=None, user_agent=DEFAULT_UA):
-    """Create a requests.Session with connection pooling and retries."""
+    """Create a pooled requests.Session with transport retries disabled."""
     session = requests.Session()
     adapter = HTTPAdapter(
         pool_connections=max(threads, 10),
@@ -122,8 +166,12 @@ def _request(session, method, url, data=None, timeout=10, delay=0,
             "allow_redirects": False,
         }
         if method == "POST":
-            return session.post(url, data=data, **kwargs)
-        return session.get(url, **kwargs)
+            response = session.post(url, data=data, **kwargs)
+        else:
+            response = session.get(url, **kwargs)
+        if controller is not None:
+            controller.record_status(getattr(response, "status_code", None))
+        return response
     except Exception:
         return None
 

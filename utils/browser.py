@@ -75,6 +75,8 @@ def confirm(url, timeout_ms=7000, headers=None, controller=None,
                     route.continue_()
 
                 page.route("**/*", guard_request)
+                if controller is not None:
+                    page.on("response", lambda response: controller.record_status(response.status))
                 # Native dialogs (in case a real alert slips through the hook).
                 page.on("dialog", lambda d: (fired.append("dialog:" + d.message), d.dismiss()))
                 page.on("pageerror", lambda e: None)

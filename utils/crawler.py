@@ -115,7 +115,7 @@ def crawl(session, seed, depth=2, timeout=10, max_pages=100, verbose=0,
             continue
         if not scope.is_in_scope(seed, url, extra_hosts=extra_hosts):
             continue
-        if controller is not None and controller.exhausted:
+        if controller is not None and controller.halted:
             break
         seen_pages.add(url)
         response = http.fetch(session, url, timeout=timeout, controller=controller,
