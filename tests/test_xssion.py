@@ -97,6 +97,13 @@ def unit_tests():
     check("setup script help documents OS setup and optional confirmation",
           setup_help.returncode == 0 and "Linux or macOS" in setup_help.stdout
           and "--with-confirm" in setup_help.stdout)
+    update_help = subprocess.run(
+        ["bash", os.path.join(ROOT, "update.sh"), "--help"],
+        capture_output=True, text=True, timeout=10,
+    )
+    check("update script help describes safe main updates",
+          update_help.returncode == 0 and "origin/main" in update_help.stdout
+          and "--with-confirm" in update_help.stdout)
     check("CLI exposes the banner color override",
           "--no-color" in build_parser().format_help())
     help_env = os.environ.copy()
