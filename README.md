@@ -124,10 +124,10 @@ xssion -u "https://app.example.test/search?q=test" \
 - HTTP response codes are summarized. `401`, `403`, `406`, `408`, `429`, `451`, and
   `5xx` responses pause further requests. Other error responses are counted but are
   not reported as XSS findings. XSSion does not try alternate payloads to evade blocks.
-- Console output is monochrome with no ANSI colors. The terminal banner uses a
-  block-pixel XSSION wordmark, and interactive scans show a small animated progress
-  symbol. Animation is disabled when output is redirected; use `--no-progress` to
-  turn it off in a terminal.
+- Scan output and the animated progress marker stay monochrome. The block-pixel
+  XSSION banner uses a violet-to-cyan-to-pink truecolor gradient in interactive
+  terminals; redirected output stays plain. Use `--no-color` or set `NO_COLOR` to
+  suppress banner colors, and `--no-progress` to disable the progress animation.
 - `--threads` accepts 1 to 64 workers. `--max-pages` bounds pages fetched by the
   crawler, while `--depth` bounds crawl depth.
 
@@ -169,6 +169,7 @@ xssion -u "https://app.example.test/search?q=test" \
 | `-v, -vv` | Increase console detail. |
 | `--features` | Print the feature list and exit. |
 | `--no-banner` | Hide the startup banner. |
+| `--no-color` | Disable gradient color in the startup logo. |
 | `--no-progress` | Disable the animated progress indicator. |
 | `--version` | Print the version and exit. |
 

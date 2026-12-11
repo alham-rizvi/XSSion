@@ -11,7 +11,7 @@ represent a published release tag.
 - Text, JSON, CSV, and SARIF 2.1.0 reports. Empty runs replace stale report contents.
 - An installable `xssion` command and optional Playwright confirmation dependency.
 - Plain console output, response status summaries, and a stop on block/rate-limit/server-error codes.
-- Pixel-art XSSION wordmark and a monochrome progress indicator for interactive terminals.
+- Pixel-art XSSION wordmark with a terminal-only color gradient; scan text and progress remain monochrome.
 - `setup.sh` automates OS detection, core dependency installation, isolated setup, and a user-wide `xssion` command.
 - Passive WAF/edge fingerprinting with response evidence and confidence, without an attack-shaped probe.
 

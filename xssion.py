@@ -10,20 +10,22 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from utils import http, waf as wafmod, context as ctxmod, payloads as plmod
 from utils import detectors, browser, crawler, scope
 from utils.printer import Reporter
-from utils.ui import PixelProgress, pixel_wordmark
+from utils.ui import PixelProgress, pixel_wordmark, supports_color
 
 VERSION = "4.1.0"
 
 
-def banner():
+def banner(color=None):
+    if color is None:
+        color = supports_color(sys.stdout)
     print()
-    print("\n".join(pixel_wordmark()))
+    print("\n".join(pixel_wordmark(color=color)))
     print(f"\nXSSion v{VERSION} | Authorized XSS Scanner")
     print("Made by: @alhamrizvii\n")
 
 
-def show_features():
-    banner()
+def show_features(color=None):
+    banner(color=color)
     print("\n[ XSSion v4.1 - Features ]\n")
     feats = [
         "Concurrent scanning with pooled HTTP connections",
@@ -36,7 +38,7 @@ def show_features():
         "Optional headless execution confirmation with Playwright",
         "TLS certificate verification by default; --insecure is opt-in",
         "Text, JSON, spreadsheet-safe CSV, and SARIF 2.1.0 reports",
-        "Monochrome pixel-art banner and terminal-only scan progress display",
+        "Pixel-art banner with a TTY-only gradient and monochrome scan progress",
         "Verbose output, custom headers, and GET/POST requests",
     ]
     for feature in feats:
@@ -96,6 +98,8 @@ def build_parser():
     p.add_argument("-v", "--verbose", action="count", default=0, help="Verbose (-v/-vv)")
     p.add_argument("--features", action="store_true", help="Show feature list")
     p.add_argument("--no-banner", action="store_true", help="Hide banner")
+    p.add_argument("--no-color", action="store_true",
+                   help="Disable the banner's terminal gradient colors")
     p.add_argument("--no-progress", action="store_true",
                    help="Disable the animated progress indicator")
     p.add_argument("--version", action="version", version=f"XSSion {VERSION}")
@@ -158,11 +162,11 @@ def main():
     parser = build_parser()
     args = parser.parse_args()
     if args.features:
-        show_features()
+        show_features(color=False if args.no_color else None)
     allowed_hosts = _validate_args(args, parser)
 
     if not args.no_banner:
-        banner()
+        banner(color=False if args.no_color else None)
 
     rep = Reporter(verbose=args.verbose)
     try:
