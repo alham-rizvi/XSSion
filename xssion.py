@@ -42,7 +42,7 @@ def show_features():
         "Same-origin crawling, exact-host allowlists, and GET form discovery",
         "Reflection context detection and escaped-echo filtering",
         "Context-aware test payload generation and configurable caps",
-        "Optional WAF identification with conservative auto-throttling",
+        "Passive WAF/edge fingerprinting with confidence and conservative pacing",
         "Stored XSS checks and DOM source-to-sink heuristics",
         "Optional headless execution confirmation with Playwright",
         "TLS certificate verification by default; --insecure is opt-in",
@@ -224,13 +224,20 @@ def main():
                                  args.timeout, controller=controller,
                                  verify_tls=verify_tls)
         if waf["detected"]:
-            rep.warn("WAF signal detected: %s%s" %
-                     (waf["name"], " (blocking)" if waf["blocked"] else ""))
+            rep.warn("WAF/edge signal: %s (%s, %s confidence)%s" %
+                     (waf["name"], waf["kind"], waf["confidence"],
+                      "; blocking response" if waf["blocked"] else ""))
+            if waf.get("evidence"):
+                rep.info("Fingerprint evidence: " + ", ".join(waf["evidence"]))
+        elif waf["blocked"]:
+            rep.warn("Unidentified filtering signal in benign probe (HTTP %s)."
+                     % (waf.get("status_code") or "unknown"))
+        else:
+            rep.good("No WAF/edge signature detected")
+        if waf["detected"] or waf["blocked"]:
             threads, delay = wafmod.throttle_profile(waf, threads, delay)
             controller.set_delay(delay)
             rep.info("Auto-tuned pacing: threads=%d delay=%.1fs" % (threads, delay))
-        else:
-            rep.good("No WAF signal detected")
 
     print("[+] Targets       :", len(targets))
     print("[+] Base payloads :", len(base_payloads))
@@ -430,7 +437,9 @@ def main():
     if controller.exhausted:
         rep.warn("Request budget exhausted; remaining checks were skipped.")
     if waf and waf.get("detected"):
-        print("[✓] WAF signal  :", waf["name"])
+        print("[✓] WAF/edge    :", waf["name"], "(" + waf["confidence"] + ")")
+    elif waf and waf.get("blocked"):
+        print("[!] Filter signal:", waf.get("status_code") or "response text")
     for kind in ("CONFIRMED", "STORED", "REFLECTED", "DOM", "BLIND"):
         if counts.get(kind):
             print("[✓] %-11s:" % kind, counts[kind])

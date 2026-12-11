@@ -46,6 +46,12 @@ class RequestController:
             self._count += 1
         if wait:
             time.sleep(wait)
+        # Another worker may have seen a blocking response while this request
+        # was waiting for its global pace slot. Cancel the reservation before I/O.
+        with self._lock:
+            if self._stop_status is not None:
+                self._count -= 1
+                return False
         return True
 
     def set_delay(self, delay):

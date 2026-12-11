@@ -17,6 +17,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CSV and SARIF 2.1.0 report formats, with spreadsheet formula neutralization in CSV.
 - An installable `xssion` console command and optional Playwright confirmation extra.
 - Plain console output without ANSI colors and an HTTP status summary.
+- Passive WAF/edge response fingerprints for Cloudflare, Akamai, AWS WAF, CloudFront,
+  Imperva, F5, Sucuri, Barracuda, ModSecurity, Wordfence, and Azure Front Door.
+
+### Changed
+- Replace the attack-shaped WAF fingerprint request with one benign request and
+  show the matching response evidence and confidence.
 
 ### Fixed
 - Request counts now include crawling, probes, stored checks, and DOM fetches.

@@ -141,9 +141,10 @@ xssion -u "https://app.example.test/search?q=test" \
   -p tests/payloads.txt --no-probe --no-smart
 ```
 
-WAF identification is a signal, not a guarantee. Keep the default conservative
-pacing and do not use this tool to evade controls on systems you are not authorized
-to test.
+WAF/edge identification uses one benign parameter request and response headers,
+cookies, and body signatures. It reports evidence and confidence, but cannot guarantee
+which product is deployed. It does not send an attack-shaped fingerprint probe or try
+to evade controls. Keep conservative pacing and test only within your authorization.
 
 ## Output formats
 

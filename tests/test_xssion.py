@@ -15,6 +15,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 import threading
 import time
@@ -84,7 +85,7 @@ def unit_tests():
     print("[*] Unit tests")
     sys.path.insert(0, _PYPATH.split(os.pathsep)[-1])
     sys.path.insert(0, ROOT)
-    from utils import payloads, detectors, context, http, scope, printer
+    from utils import payloads, detectors, context, http, scope, printer, waf
 
     # mutation cap (per payload)
     m = payloads.mutate("<svg onload=alert(1)>", charset_info={"url": True, "html_entity": True},
@@ -143,6 +144,15 @@ def unit_tests():
 
     check("auth, block, rate-limit, and server-error codes pause scanning",
           all(pauses_on(code) for code in stop_codes))
+    paced = http.RequestController(max_requests=10, delay=0.1)
+    check("first paced request is admitted", paced.acquire())
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        waiting_request = pool.submit(paced.acquire)
+        time.sleep(0.02)
+        paced.record_status(429)
+        waiting_allowed = waiting_request.result(timeout=2)
+    check("block response cancels paced reservations",
+          not waiting_allowed and paced.count == 1)
 
     # same-origin scope and explicit additional host allowlist
     check("scope allows seed origin",
@@ -158,6 +168,43 @@ def unit_tests():
     except ValueError:
         invalid_url_rejected = True
     check("scope rejects non-HTTP URLs", invalid_url_rejected)
+
+    # WAF signatures are passive, evidence-backed, and conservative
+    class FakeResponse:
+        def __init__(self, headers=None, status=200, text=""):
+            self.headers = headers or {}
+            self.status_code = status
+            self.text = text
+
+    cloudflare = waf.identify_response(FakeResponse(
+        {"CF-RAY": "abc123", "Server": "cloudflare"}, text="ok"))
+    check("Cloudflare fingerprint reports evidence and confidence",
+          cloudflare["name"] == "Cloudflare" and cloudflare["confidence"] == "high"
+          and len(cloudflare["evidence"]) >= 2)
+    aws = waf.identify_response(FakeResponse(
+        {"x-amzn-waf-action": "challenge"}, text=""))
+    check("AWS WAF header fingerprint is recognized", aws["name"] == "AWS WAF")
+    generic_block = waf.identify_response(FakeResponse(status=403, text="forbidden"))
+    check("unknown 403 is a block signal, not a vendor fingerprint",
+          generic_block["blocked"] and not generic_block["detected"])
+    neutral = waf.identify_response(FakeResponse({"Server": "nginx"}, text="ok"))
+    check("ordinary server headers do not create a WAF false positive",
+          not neutral["detected"] and not neutral["blocked"])
+
+    class RecordingSession:
+        def __init__(self, response):
+            self.response = response
+            self.urls = []
+
+        def get(self, url, **kwargs):
+            self.urls.append(url)
+            return self.response
+
+    recording = RecordingSession(FakeResponse({"CF-RAY": "abc123"}, text="ok"))
+    waf.fingerprint(recording, "https://example.test/?q=seed", {"q": ["seed"]})
+    query_sent = urllib.parse.parse_qs(urllib.parse.urlsplit(recording.urls[0]).query)
+    check("WAF fingerprint uses one benign request without attack-shaped payload",
+          len(recording.urls) == 1 and query_sent.get("q") == ["xssionbenign"])
 
     # output formats are valid, overwrite-safe, and spreadsheet-safe
     reporter = printer.Reporter()

@@ -20,7 +20,8 @@ workflows.
 - Reflection context hints and filtering for HTML-escaped echoes.
 - Stored XSS checks and heuristic DOM source-to-sink analysis.
 - Optional Playwright execution confirmation.
-- Optional WAF signal detection with conservative request pacing.
+- Passive, evidence-backed WAF/edge fingerprinting from one benign response, with
+  conservative request pacing. No attack-shaped fingerprint probe is sent.
 - Text, JSON, CSV, and SARIF 2.1.0 reports.
 - TLS certificate verification and same-origin scope checks are enabled by default.
 
@@ -145,7 +146,7 @@ xssion -u "https://app.example.test/search?q=test" \
 | `--headless-timeout MS` | Headless navigation timeout, default `7000`. |
 | `-b, --blind URL` | Send a blind test marker containing the callback URL. |
 | `--headers` | Also place the blind marker in selected request headers. |
-| `--no-waf` | Skip WAF signal detection and its conservative pacing profile. |
+| `--no-waf` | Skip passive WAF/edge fingerprinting and conservative pacing. |
 | `--no-mutate` | Disable configured payload mutations. |
 | `--max-variants N` | Maximum variants per payload, default `6`; `0` is unlimited. |
 | `--max-payloads N` | Maximum payloads per parameter; `0` is unlimited. |
