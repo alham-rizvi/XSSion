@@ -98,6 +98,13 @@ counted but are not reported as XSS findings. Review the response and authorizat
 scope before running another assessment; XSSion does not try alternate payloads to
 evade server or WAF blocks.
 
+## Terminal display
+
+The startup banner uses a monochrome, block-pixel XSSION wordmark. Interactive terminals
+show a small animated progress marker while payload checks run. Progress animation is
+suppressed when output is redirected, and `--no-progress` disables it explicitly.
+`--no-banner` hides only the startup wordmark.
+
 ## Scope, TLS, and redirects
 
 ```bash

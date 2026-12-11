@@ -10,27 +10,16 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from utils import http, waf as wafmod, context as ctxmod, payloads as plmod
 from utils import detectors, browser, crawler, scope
 from utils.printer import Reporter
+from utils.ui import PixelProgress, pixel_wordmark
 
 VERSION = "4.1.0"
 
 
 def banner():
-    print(r"""
-      __            ___           ___                        ___           ___
-     |  |\         /  /\         /  /\           ___        /  /\         /  /\
-     |  |:|       /  /::\       /  /::\         /__/\      /  /::\       /  /:|:|
-     |  |:|      /__/:/\:\     /__/:/\:\        \__\:\    /  /:/\:\     /  /:/|:|
-     |__|:|__   _\_ \:\ \:\   _\_ \:\ \:\       /  /::\  /  /:/  \:\   /  /:/|:|__
- ____/__/::::\ /__/\ \:\ \:\ /__/\ \:\ \:\   __/  /:/\/ /__/:/ \__\:\ /__/:/ |:| /\
- \__\::::/~~~~ \  \:\ \:\_\/ \  \:\ \:\_\/  /__/\/:/~~  \  \:\ /  /:/ \__\/  |:|/:/
-    |~~|:|      \  \:\_\:\    \  \:\_\:\    \  \::/      \  \:\  /:/      |  |:/:/
-    |  |:|       \  \:\/:/     \  \:\/:/     \  \:\       \  \:\/:/       |__|::/
-    |__|:|        \  \::/       \  \::/       \__\/        \  \::/        /__/:/
-     \__\|         \__\/         \__\/                      \__\/         \__\/
-
-        XSSion v4.1 - Authorized XSS Scanner
-        Made by: @alhamrizvii
-""")
+    print()
+    print("\n".join(pixel_wordmark()))
+    print(f"\nXSSion v{VERSION} | Authorized XSS Scanner")
+    print("Made by: @alhamrizvii\n")
 
 
 def show_features():
@@ -47,6 +36,7 @@ def show_features():
         "Optional headless execution confirmation with Playwright",
         "TLS certificate verification by default; --insecure is opt-in",
         "Text, JSON, spreadsheet-safe CSV, and SARIF 2.1.0 reports",
+        "Monochrome pixel-art banner and terminal-only scan progress display",
         "Verbose output, custom headers, and GET/POST requests",
     ]
     for feature in feats:
@@ -106,6 +96,8 @@ def build_parser():
     p.add_argument("-v", "--verbose", action="count", default=0, help="Verbose (-v/-vv)")
     p.add_argument("--features", action="store_true", help="Show feature list")
     p.add_argument("--no-banner", action="store_true", help="Hide banner")
+    p.add_argument("--no-progress", action="store_true",
+                   help="Disable the animated progress indicator")
     p.add_argument("--version", action="version", version=f"XSSion {VERSION}")
     return p
 
@@ -324,11 +316,19 @@ def main():
 
             with ThreadPoolExecutor(max_workers=threads) as executor:
                 futures = [executor.submit(scan_job, payload) for payload in payload_set]
-                for future in as_completed(futures):
-                    result = future.result()
-                    if result:
-                        rep.add("REFLECTED", result["param"], result["payload"],
-                                result["url"], detail="context=" + result["context"])
+                progress = PixelProgress(
+                    len(futures), label="scanning", enabled=not args.no_progress,
+                )
+                progress.start()
+                try:
+                    for future in as_completed(futures):
+                        result = future.result()
+                        if result:
+                            rep.add("REFLECTED", result["param"], result["payload"],
+                                    result["url"], detail="context=" + result["context"])
+                        progress.update()
+                finally:
+                    progress.finish("paused" if controller.halted else "complete")
 
     # ---- stored XSS ----
     if args.stored_url and not controller.halted:
