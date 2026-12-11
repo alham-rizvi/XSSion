@@ -24,6 +24,14 @@ def banner(color=None):
     print("Made by: @alhamrizvii\n")
 
 
+def _show_help_banner(argv):
+    """Show branding before argparse exits early for its built-in help action."""
+    if not any(arg in ("-h", "--help") for arg in argv):
+        return
+    if "--no-banner" not in argv:
+        banner(color=False if "--no-color" in argv else None)
+
+
 def show_features(color=None):
     banner(color=color)
     print("\n[ XSSion v4.1 - Features ]\n")
@@ -160,6 +168,7 @@ def _validate_args(args, parser):
 
 def main():
     parser = build_parser()
+    _show_help_banner(sys.argv[1:])
     args = parser.parse_args()
     if args.features:
         show_features(color=False if args.no_color else None)
