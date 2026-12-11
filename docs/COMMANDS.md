@@ -106,10 +106,11 @@ evade server or WAF blocks.
 
 ## Terminal display
 
-The startup banner uses a monochrome, block-pixel XSSION wordmark. Interactive terminals
-show a small animated progress marker while payload checks run. Progress animation is
-suppressed when output is redirected, and `--no-progress` disables it explicitly.
-`--no-banner` hides only the startup wordmark.
+The startup banner uses a block-pixel XSSION wordmark with a violet-to-cyan-to-pink
+gradient in interactive terminals. Scan and progress text remain monochrome. Redirected
+output has no color, and `--no-color` or the `NO_COLOR` environment variable disables
+the banner gradient. Interactive terminals show a small animated progress marker while
+payload checks run; `--no-progress` disables it. `--no-banner` hides only the wordmark.
 
 ## Scope, TLS, and redirects
 

@@ -88,7 +88,7 @@ def unit_tests():
     sys.path.insert(0, _PYPATH.split(os.pathsep)[-1])
     sys.path.insert(0, ROOT)
     from utils import payloads, detectors, context, http, scope, printer, waf, ui
-    from xssion import banner
+    from xssion import banner, build_parser
 
     setup_help = subprocess.run(
         ["bash", os.path.join(ROOT, "setup.sh"), "--help"],
@@ -97,6 +97,8 @@ def unit_tests():
     check("setup script help documents OS setup and optional confirmation",
           setup_help.returncode == 0 and "Linux or macOS" in setup_help.stdout
           and "--with-confirm" in setup_help.stdout)
+    check("CLI exposes the banner color override",
+          "--no-color" in build_parser().format_help())
 
     # mutation cap (per payload)
     m = payloads.mutate("<svg onload=alert(1)>", charset_info={"url": True, "html_entity": True},
@@ -180,14 +182,29 @@ def unit_tests():
         invalid_url_rejected = True
     check("scope rejects non-HTTP URLs", invalid_url_rejected)
 
-    # Pixel-art branding and TTY-only progress stay monochrome.
+    # Banner gradient stays confined to the logo; progress remains monochrome.
     banner_stream = io.StringIO()
     with contextlib.redirect_stdout(banner_stream):
         banner()
     banner_text = banner_stream.getvalue()
     check("startup banner prints the pixel XSSION wordmark",
           "██" in banner_text and "Authorized XSS Scanner" in banner_text)
-    check("startup banner contains no ANSI colors", "\x1b[" not in banner_text)
+    check("redirected startup banner contains no ANSI colors", "\x1b[" not in banner_text)
+    color_banner_stream = io.StringIO()
+    with contextlib.redirect_stdout(color_banner_stream):
+        banner(color=True)
+    color_banner_text = color_banner_stream.getvalue()
+    color_codes = {
+        code.split("m", 1)[0]
+        for code in color_banner_text.split("\x1b[")[1:]
+        if code.startswith("1;38;2;")
+    }
+    check("banner renders a multicolor truecolor pixel gradient",
+          "\x1b[1;38;2;" in color_banner_text and len(color_codes) > 3)
+    plain_banner_stream = io.StringIO()
+    with contextlib.redirect_stdout(plain_banner_stream):
+        banner(color=False)
+    check("no-color mode keeps the banner plain", "\x1b[" not in plain_banner_stream.getvalue())
     wordmark = ui.pixel_wordmark()
     check("pixel wordmark renders a seven-row XSSION mark",
           len(wordmark) == 7 and all("██" in row for row in wordmark)

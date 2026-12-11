@@ -1,5 +1,6 @@
-"""Monochrome pixel-art branding and terminal-only scan progress."""
+"""Terminal wordmark, optional truecolor gradient, and scan progress."""
 
+import os
 import sys
 import threading
 
@@ -22,11 +23,45 @@ _PIXEL_FONT = {
     ),
 }
 
-_PROGRESS_FRAMES = ("[#....]", "[.#...]", "[..#..]", "[...#.]", "[....#]", "[...#.]", "[..#..]", "[.#...]")
+_GRADIENT_STOPS = (
+    (190, 85, 255),  # violet
+    (76, 117, 255),  # electric blue
+    (54, 220, 255),  # cyan
+    (255, 78, 206),  # pink
+)
+_PROGRESS_FRAMES = (
+    "[#....]", "[.#...]", "[..#..]", "[...#.]",
+    "[....#]", "[...#.]", "[..#..]", "[.#...]",
+)
 
 
-def pixel_wordmark(text="XSSION"):
-    """Render a short uppercase word using a compact 5-by-7 pixel font."""
+def supports_color(stream=None):
+    """Return whether a truecolor logo is appropriate for this output stream."""
+    stream = stream or sys.stdout
+    if "NO_COLOR" in os.environ or os.environ.get("TERM") == "dumb":
+        return False
+    is_tty = getattr(stream, "isatty", None)
+    return bool(is_tty and is_tty())
+
+
+def _gradient_rgb(position):
+    scaled = max(0.0, min(1.0, position)) * (len(_GRADIENT_STOPS) - 1)
+    left = int(scaled)
+    right = min(left + 1, len(_GRADIENT_STOPS) - 1)
+    fraction = scaled - left
+    return tuple(
+        round(_GRADIENT_STOPS[left][channel] * (1 - fraction)
+              + _GRADIENT_STOPS[right][channel] * fraction)
+        for channel in range(3)
+    )
+
+
+def pixel_wordmark(text="XSSION", color=False):
+    """Render a short uppercase word using a compact 5-by-7 pixel font.
+
+    When ``color`` is true, filled pixels receive a violet-to-blue-to-cyan-to-pink
+    truecolor gradient. Empty cells remain unstyled so the terminal background shows.
+    """
     letters = []
     for char in text.upper():
         if char == " ":
@@ -36,13 +71,25 @@ def pixel_wordmark(text="XSSION"):
         else:
             raise ValueError("pixel wordmark supports only X, S, I, O, N, and spaces")
 
+    pixel_width = len(letters) * 5 + max(0, len(letters) - 1)
     rows = []
     for row_index in range(7):
         rendered = []
-        for glyph in letters:
-            rendered.append("".join("██" if pixel == "1" else "  "
-                                     for pixel in glyph[row_index]))
-        rows.append("  ".join(rendered).rstrip())
+        pixel_column = 0
+        for letter_index, glyph in enumerate(letters):
+            for pixel in glyph[row_index]:
+                if pixel == "1" and color:
+                    red, green, blue = _gradient_rgb(
+                        pixel_column / max(1, pixel_width - 1),
+                    )
+                    rendered.append(f"\x1b[1;38;2;{red};{green};{blue}m██\x1b[0m")
+                else:
+                    rendered.append("██" if pixel == "1" else "  ")
+                pixel_column += 1
+            if letter_index < len(letters) - 1:
+                rendered.append("  ")
+                pixel_column += 1
+        rows.append("".join(rendered).rstrip())
     return rows
 
 

@@ -16,9 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - GET form discovery during crawling, using harmless placeholder values for fields.
 - CSV and SARIF 2.1.0 report formats, with spreadsheet formula neutralization in CSV.
 - An installable `xssion` console command and optional Playwright confirmation extra.
-- Plain console output without ANSI colors and an HTTP status summary.
-- A monochrome pixel-font XSSION banner and TTY-only animated scan progress, with
-  `--no-progress` to disable the animation.
+- Plain monochrome scan/status output, an HTTP status summary, and TTY-only animated
+  progress, with `--no-progress` to disable the animation.
+- A pixel-font XSSION banner with a terminal-only truecolor gradient; `--no-color` and
+  `NO_COLOR` keep it monochrome.
 - `setup.sh` for OS detection, Python/dependency setup, an isolated user install, and a
   global user command; optional Playwright/Chromium setup uses `--with-confirm`.
 - Passive WAF/edge response fingerprints for Cloudflare, Akamai, AWS WAF, CloudFront,
