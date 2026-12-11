@@ -92,6 +92,12 @@ headless-browser traffic. `--max-requests 0` disables the cap. `--delay` is a gl
 minimum interval between request starts, not a per-worker sleep. The adapter does not
 retry requests behind the budget counter.
 
+HTTP response codes are summarized at the end of the scan. `401`, `403`, `406`, `408`,
+`429`, `451`, and any `5xx` response pause further traffic. Other error responses are
+counted but are not reported as XSS findings. Review the response and authorization
+scope before running another assessment; XSSion does not try alternate payloads to
+evade server or WAF blocks.
+
 ## Scope, TLS, and redirects
 
 ```bash

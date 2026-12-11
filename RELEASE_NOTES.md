@@ -10,6 +10,7 @@ represent a published release tag.
 - TLS verification by default, no automatic redirect following, and URL validation.
 - Text, JSON, CSV, and SARIF 2.1.0 reports. Empty runs replace stale report contents.
 - An installable `xssion` command and optional Playwright confirmation dependency.
+- Plain console output, response status summaries, and a stop on block/rate-limit/server-error codes.
 
 ## Quick start
 

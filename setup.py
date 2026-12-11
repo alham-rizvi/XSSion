@@ -8,7 +8,7 @@ setup(
     py_modules=["xssion"],
     packages=find_packages(),
     python_requires=">=3.6",
-    install_requires=["requests>=2.25", "termcolor>=1.1"],
+    install_requires=["requests>=2.25"],
     extras_require={
         "confirm": ["playwright>=1.30"],
     },

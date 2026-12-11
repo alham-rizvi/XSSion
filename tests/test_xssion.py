@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """End-to-end + unit test suite for XSSion.
 
-Runs anywhere: uses real `requests`/`termcolor` if importable, otherwise falls
-back to the bundled stubs in tests/stubs/. Starts the local vulnerable server,
+Runs anywhere: uses real `requests` if importable, otherwise falls back to the
+bundled request stub in tests/stubs/. Starts the local vulnerable server,
 runs the scanner as a subprocess, and asserts on the JSON findings.
 
 Usage:  python3 tests/test_xssion.py
@@ -23,10 +23,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 STUBS = os.path.join(HERE, "stubs")
 
-# Prefer real deps; fall back to stubs so the suite runs offline.
+# Prefer real requests; fall back to a stub so the suite runs offline.
 try:
     import requests  # noqa: F401
-    import termcolor  # noqa: F401
     _PYPATH = ROOT
 except Exception:
     _PYPATH = os.pathsep.join([ROOT, STUBS])
@@ -97,6 +96,8 @@ def unit_tests():
     out, dropped = payloads.expand(["<script>alert(1)</script>", "x"], ["html"],
                                    charset_info={"url": True}, max_total=5)
     check("expand caps total", len(out) == 5 and dropped > 0, f"len={len(out)} dropped={dropped}")
+    plain_set, _ = payloads.expand(["base"], ["html"], mutate_on=False, smart_on=False)
+    check("no-smart flag leaves only file payloads", plain_set == ["base"], str(plain_set))
 
     # smart payloads are context-specific
     attr = payloads.smart_payloads(["attribute"])
@@ -125,6 +126,23 @@ def unit_tests():
     check("concurrent request budget is a hard cap",
           sum(grants) == 7 and budget.count == 7,
           f"grants={sum(grants)}, count={budget.count}")
+
+    status_budget = http.RequestController(max_requests=10)
+    status_budget.record_status(404)
+    check("ordinary 404 status does not stop the scan", not status_budget.halted)
+    status_budget.record_status(429)
+    check("429 status stops further requests",
+          status_budget.halted and status_budget.stop_status == 429
+          and not status_budget.acquire())
+    stop_codes = (401, 403, 406, 408, 429, 451, 500, 503, 599)
+
+    def pauses_on(status):
+        controller = http.RequestController(max_requests=10)
+        controller.record_status(status)
+        return controller.halted and controller.stop_status == status
+
+    check("auth, block, rate-limit, and server-error codes pause scanning",
+          all(pauses_on(code) for code in stop_codes))
 
     # same-origin scope and explicit additional host allowlist
     check("scope allows seed origin",
@@ -239,6 +257,24 @@ def e2e_tests(env):
                        "--no-probe", "--max-requests", "3", "--max-variants", "2"], env)
     check("request budget caps scanner traffic", "Requests    : 3" in out, out[-300:])
     check("request budget exhaustion is explicit", "Request budget exhausted" in out)
+
+    # 8b. report non-blocking statuses, but pause after throttling/block statuses
+    _, out = run_scan(["-u", f"{BASE}/status/404?q=test", "--no-waf",
+                       "--no-charset", "--no-probe", "--no-smart", "--no-mutate",
+                       "--max-payloads", "2", "--threads", "1"], env)
+    check("404 responses are counted without false XSS findings",
+          "HTTP response status counts: 404=2" in out and "No findings" in out)
+    check("ordinary 404 does not trigger the block pause",
+          "Scan paused after HTTP status" not in out)
+
+    _, out = run_scan(["-u", f"{BASE}/status/429?q=test", "--no-waf",
+                       "--no-charset", "--no-probe", "--no-smart", "--no-mutate",
+                       "--max-payloads", "2", "--threads", "1"], env)
+    check("429 responses pause further requests",
+          "HTTP response status counts: 429=1" in out
+          and "Scan paused after HTTP status 429" in out
+          and "Requests    : 1" in out)
+    check("CLI output contains no ANSI color codes", "\x1b[" not in out)
 
     # 9. CLI writes CSV and SARIF reports alongside the legacy text/JSON outputs
     with tempfile.TemporaryDirectory() as tmp:

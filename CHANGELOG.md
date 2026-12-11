@@ -16,10 +16,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - GET form discovery during crawling, using harmless placeholder values for fields.
 - CSV and SARIF 2.1.0 report formats, with spreadsheet formula neutralization in CSV.
 - An installable `xssion` console command and optional Playwright confirmation extra.
+- Plain console output without ANSI colors and an HTTP status summary.
 
 ### Fixed
 - Request counts now include crawling, probes, stored checks, and DOM fetches.
 - Disabled hidden HTTP adapter retries so the configured request budget is not bypassed.
+- Stop after authorization, WAF-block, rate-limit, or server-error statuses instead of
+  continuing to send test requests. Non-terminal status codes are summarized.
+- Make `--no-smart` disable generated payloads as its help text promises.
 - Direct HTTP requests do not follow redirects; browser confirmation blocks
   destinations that are outside the configured scope.
 

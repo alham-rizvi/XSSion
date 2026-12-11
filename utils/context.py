@@ -55,7 +55,7 @@ def charset_probe(session, url, params, param, timeout=10, controller=None,
     """
     viable = {}
     for name, enc in _ENCODINGS.items():
-        if controller is not None and controller.exhausted:
+        if controller is not None and controller.halted:
             break
         token = rand_marker("enc")
         payload = enc(token)

@@ -117,6 +117,10 @@ xssion -u "https://app.example.test/search?q=test" \
   to `0` for no limit. The completed request count is shown in the summary.
 - `--delay` is a global minimum interval between request starts, including concurrent
   workers. WAF signals may increase the delay and lower concurrency.
+- HTTP response codes are summarized. `401`, `403`, `406`, `408`, `429`, `451`, and
+  `5xx` responses pause further requests. Other error responses are counted but are
+  not reported as XSS findings. XSSion does not try alternate payloads to evade blocks.
+- Console output is plain text with no ANSI color codes.
 - `--threads` accepts 1 to 64 workers. `--max-pages` bounds pages fetched by the
   crawler, while `--depth` bounds crawl depth.
 
