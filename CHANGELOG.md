@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Plain console output without ANSI colors and an HTTP status summary.
 - A monochrome pixel-font XSSION banner and TTY-only animated scan progress, with
   `--no-progress` to disable the animation.
+- `setup.sh` for OS detection, Python/dependency setup, an isolated user install, and a
+  global user command; optional Playwright/Chromium setup uses `--with-confirm`.
 - Passive WAF/edge response fingerprints for Cloudflare, Akamai, AWS WAF, CloudFront,
   Imperva, F5, Sucuri, Barracuda, ModSecurity, Wordfence, and Azure Front Door.
 

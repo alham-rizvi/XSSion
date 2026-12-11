@@ -90,6 +90,14 @@ def unit_tests():
     from utils import payloads, detectors, context, http, scope, printer, waf, ui
     from xssion import banner
 
+    setup_help = subprocess.run(
+        ["bash", os.path.join(ROOT, "setup.sh"), "--help"],
+        capture_output=True, text=True, timeout=10,
+    )
+    check("setup script help documents OS setup and optional confirmation",
+          setup_help.returncode == 0 and "Linux or macOS" in setup_help.stdout
+          and "--with-confirm" in setup_help.stdout)
+
     # mutation cap (per payload)
     m = payloads.mutate("<svg onload=alert(1)>", charset_info={"url": True, "html_entity": True},
                         max_variants=2)

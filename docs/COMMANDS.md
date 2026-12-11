@@ -6,17 +6,23 @@ and stored-data side effects before scanning.
 
 ## Install
 
-```bash
-# Core CLI and dependencies
-python3 -m pip install -e .
+On Linux, macOS, or WSL, the one-command setup detects the OS, installs Python if it
+is missing, creates an isolated user environment, and exposes `xssion` in
+`~/.local/bin`:
 
-# Optional headless confirmation
-python3 -m pip install -e '.[confirm]'
-python3 -m playwright install chromium
+```bash
+bash setup.sh
 ```
 
-The `xssion` command is installed by the editable package. You can also invoke the
-script directly with `python3 xssion.py`.
+For optional Playwright confirmation plus Chromium and Linux browser libraries:
+
+```bash
+bash setup.sh --with-confirm
+```
+
+Native Windows shells should use WSL. For a manual core install, run
+`python3 -m pip install -e .`. The `xssion` command is also available by running
+`python3 xssion.py` from the checkout.
 
 ## Basic scans
 

@@ -33,6 +33,7 @@ test:
 
 lint:
 	$(PYTHON) -m compileall -q xssion.py utils tests
+	bash -n setup.sh
 
 run:
 	$(PYTHON) xssion.py -u "$(URL)" -p "$(PAYLOADS)"
