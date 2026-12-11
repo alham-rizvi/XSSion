@@ -169,6 +169,15 @@ def e2e_tests(env):
     check("crawler discovered page2 param", any("page2" in x["url"] for x in f),
           "no page2 URL in findings")
 
+    # 4b. GET forms are converted into parameterized candidate URLs
+    f, out = run_scan(["-u", f"{BASE}/forms", "--crawl", "--depth", "1",
+                       "--no-waf", "--no-charset", "--max-variants", "2"], env)
+    check("crawler discovers named GET form fields",
+          any("/search?" in x["url"] and "term=" in x["url"] for x in f),
+          "no search-form finding")
+    check("crawler keeps unrelated hosts out of scope",
+          not any("outside.invalid" in x["url"] for x in f))
+
     # 5. WAF fingerprint + auto-throttle
     _, out = run_scan(["-u", f"{BASE}/waf?q=test", "--max-variants", "2"], env)
     check("WAF (Cloudflare) fingerprinted", "Cloudflare" in out, out[-200:])

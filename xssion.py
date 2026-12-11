@@ -41,7 +41,7 @@ def show_features():
     feats = [
         "Concurrent scanning with pooled HTTP connections",
         "Global request pacing and a hard request budget",
-        "Same-origin crawling with exact-host scope allowlists",
+        "Same-origin crawling, exact-host allowlists, and GET form discovery",
         "Reflection context detection and escaped-echo filtering",
         "Context-aware test payload generation and configurable caps",
         "Optional WAF identification with conservative auto-throttling",

@@ -56,6 +56,21 @@ class Handler(BaseHTTPRequestHandler):
             name = q.get("name", [""])[0]
             return self._send(f"<html><body>page2 {name}</body></html>")
 
+        if path == "/forms":
+            return self._send("""<html><body>
+<form action="/search" method="get">
+  <input name="term"><input type="text" name="category">
+  <input type="submit" value="Search">
+</form>
+<form action="/ignored" method="post"><input name="comment"></form>
+<a href="https://outside.invalid/?q=out-of-scope">external link</a>
+</body></html>""")
+
+        if path == "/search":
+            term = q.get("term", [""])[0]
+            category = q.get("category", [""])[0]
+            return self._send(f"<html><body>search {term} in {category}</body></html>")
+
         # index
         name = urllib.parse.unquote(q.get("name", [""])[0])  # app decodes %3C -> <
         safe = q.get("safe", [""])[0]
@@ -67,6 +82,7 @@ document.getElementById('o').innerHTML = x;
 <h1>Hello {name}</h1><div id="o"></div>
 <p>safe: {html.escape(safe)}</p>
 <a href="/page2?name=hi">next page</a>
+<a href="/forms">search forms</a>
 </body></html>"""
         return self._send(body)
 
