@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - URL and option validation, a crawl page cap, and a version flag.
 - GET form discovery during crawling, using harmless placeholder values for fields.
 - CSV and SARIF 2.1.0 report formats, with spreadsheet formula neutralization in CSV.
+- An installable `xssion` console command and optional Playwright confirmation extra.
 
 ### Fixed
 - Request counts now include crawling, probes, stored checks, and DOM fetches.

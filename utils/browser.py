@@ -9,7 +9,7 @@ import urllib.parse
 
 from . import scope
 
-INSTALL_HINT = "pip install playwright && python -m playwright install chromium"
+INSTALL_HINT = "pip install '.[confirm]' && python -m playwright install chromium"
 
 try:  # guarded import
     from playwright.sync_api import sync_playwright  # noqa: F401
