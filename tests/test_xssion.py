@@ -8,6 +8,7 @@ runs the scanner as a subprocess, and asserts on the JSON findings.
 Usage:  python3 tests/test_xssion.py
 Exit code 0 = all passed, 1 = failure.
 """
+import csv
 import json
 import os
 import socket
@@ -84,7 +85,7 @@ def unit_tests():
     print("[*] Unit tests")
     sys.path.insert(0, _PYPATH.split(os.pathsep)[-1])
     sys.path.insert(0, ROOT)
-    from utils import payloads, detectors, context, http, scope
+    from utils import payloads, detectors, context, http, scope, printer
 
     # mutation cap (per payload)
     m = payloads.mutate("<svg onload=alert(1)>", charset_info={"url": True, "html_entity": True},
@@ -139,6 +140,47 @@ def unit_tests():
     except ValueError:
         invalid_url_rejected = True
     check("scope rejects non-HTTP URLs", invalid_url_rejected)
+
+    # output formats are valid, overwrite-safe, and spreadsheet-safe
+    reporter = printer.Reporter()
+    reporter.findings = [{
+        "type": "REFLECTED", "param": "q", "payload": "=1+1",
+        "url": "https://example.test/?q=x", "detail": "context=html",
+    }]
+    with tempfile.TemporaryDirectory() as tmp:
+        text_path = os.path.join(tmp, "findings.txt")
+        json_path = os.path.join(tmp, "findings.json")
+        csv_path = os.path.join(tmp, "findings.csv")
+        sarif_path = os.path.join(tmp, "findings.sarif")
+        with open(text_path, "w") as fh:
+            fh.write("STALE RESULT\\n")
+        reporter.write_text(text_path)
+        reporter.write_json(json_path)
+        reporter.write_csv(csv_path)
+        reporter.write_sarif(sarif_path, version="4.1.0")
+        with open(text_path) as fh:
+            text_report = fh.read()
+        with open(json_path) as fh:
+            json_report = json.load(fh)
+        with open(csv_path, newline="") as fh:
+            csv_report = list(csv.DictReader(fh))
+        with open(sarif_path) as fh:
+            sarif_report = json.load(fh)
+        check("text report replaces stale contents", "STALE RESULT" not in text_report)
+        check("JSON report keeps finding payload", json_report[0]["payload"] == "=1+1")
+        check("CSV neutralizes spreadsheet formulas",
+              csv_report[0]["payload"] == "'=1+1")
+        check("SARIF report has 2.1.0 rule and result",
+              sarif_report["version"] == "2.1.0"
+              and sarif_report["runs"][0]["results"][0]["ruleId"] == "XSSION-REFLECTED")
+        reporter.findings = []
+        reporter.write_text(text_path)
+        reporter.write_json(json_path)
+        with open(text_path) as fh:
+            empty_text = fh.read()
+        with open(json_path) as fh:
+            empty_json = json.load(fh)
+        check("empty scan reports clear stale findings", not empty_text and empty_json == [])
 
 
 # ---------------- E2E TESTS ----------------
@@ -198,7 +240,23 @@ def e2e_tests(env):
     check("request budget caps scanner traffic", "Requests    : 3" in out, out[-300:])
     check("request budget exhaustion is explicit", "Request budget exhausted" in out)
 
-    # 9. stored targets outside the default origin are rejected before scanning
+    # 9. CLI writes CSV and SARIF reports alongside the legacy text/JSON outputs
+    with tempfile.TemporaryDirectory() as tmp:
+        csv_path = os.path.join(tmp, "findings.csv")
+        sarif_path = os.path.join(tmp, "findings.sarif")
+        findings, _ = run_scan(["-u", f"{BASE}/?name=test", "--no-waf",
+                                "--no-charset", "--max-variants", "2",
+                                "--csv", csv_path, "--sarif", sarif_path], env)
+        with open(csv_path, newline="") as fh:
+            csv_rows = list(csv.DictReader(fh))
+        with open(sarif_path) as fh:
+            sarif_cli = json.load(fh)
+    check("CLI exports CSV findings", bool(findings) and bool(csv_rows))
+    check("CLI exports SARIF results",
+          sarif_cli["version"] == "2.1.0"
+          and bool(sarif_cli["runs"][0]["results"]))
+
+    # 10. stored targets outside the default origin are rejected before scanning
     cmd = [sys.executable, os.path.join(ROOT, "xssion.py"),
            "-u", f"{BASE}/?name=test", "-p", os.path.join(HERE, "payloads.txt"),
            "--stored-url", "https://outside.invalid/board", "--no-banner"]

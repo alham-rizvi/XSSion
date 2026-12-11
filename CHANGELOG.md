@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - TLS certificate verification by default, plus an explicit `--insecure` opt-out.
 - URL and option validation, a crawl page cap, and a version flag.
 - GET form discovery during crawling, using harmless placeholder values for fields.
+- CSV and SARIF 2.1.0 report formats, with spreadsheet formula neutralization in CSV.
 
 ### Fixed
 - Request counts now include crawling, probes, stored checks, and DOM fetches.

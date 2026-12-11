@@ -48,7 +48,7 @@ def show_features():
         "Stored XSS checks and DOM source-to-sink heuristics",
         "Optional headless execution confirmation with Playwright",
         "TLS certificate verification by default; --insecure is opt-in",
-        "Text and JSON reporting",
+        "Text, JSON, spreadsheet-safe CSV, and SARIF 2.1.0 reports",
         "Verbose output, custom headers, and GET/POST requests",
     ]
     for feature in feats:
@@ -103,6 +103,8 @@ def build_parser():
     # output
     p.add_argument("-o", "--output", default="XSSionv4_results.txt", help="Text output file")
     p.add_argument("--json", help="JSON output file")
+    p.add_argument("--csv", help="CSV output file (spreadsheet formula prefixes are neutralized)")
+    p.add_argument("--sarif", help="SARIF 2.1.0 output file for code-scanning tools")
     p.add_argument("-v", "--verbose", action="count", default=0, help="Verbose (-v/-vv)")
     p.add_argument("--features", action="store_true", help="Show feature list")
     p.add_argument("--no-banner", action="store_true", help="Hide banner")
@@ -387,11 +389,21 @@ def main():
             rep.add("BLIND", "-", blind_payload, args.url,
                     detail="callback=" + args.blind)
 
+    # Write requested reports even when there are no findings, so a zero-result
+    # scan cannot leave stale results from an older run.
+    report_paths = []
     if args.output:
-        if rep.findings:
-            rep.write_text(args.output)
-        if args.json and rep.findings:
-            rep.write_json(args.json)
+        rep.write_text(args.output)
+        report_paths.append(args.output)
+    if args.json:
+        rep.write_json(args.json)
+        report_paths.append(args.json)
+    if args.csv:
+        rep.write_csv(args.csv)
+        report_paths.append(args.csv)
+    if args.sarif:
+        rep.write_sarif(args.sarif, version=VERSION)
+        report_paths.append(args.sarif)
 
     # ---- summary ----
     counts = rep.counts()
@@ -405,10 +417,9 @@ def main():
     for kind in ("CONFIRMED", "STORED", "REFLECTED", "DOM", "BLIND"):
         if counts.get(kind):
             print(colored("[✓] %-11s:" % kind, "green"), counts[kind])
-    if rep.findings:
-        print(colored("[✓] Results     :", "green"),
-              args.output + (f" , {args.json}" if args.json else ""))
-    else:
+    if report_paths:
+        print(colored("[✓] Reports     :", "green"), ", ".join(report_paths))
+    if not rep.findings:
         print(colored("[i] No findings.", "yellow"))
 
 
