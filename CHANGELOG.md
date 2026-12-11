@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CSV and SARIF 2.1.0 report formats, with spreadsheet formula neutralization in CSV.
 - An installable `xssion` console command and optional Playwright confirmation extra.
 - Plain console output without ANSI colors and an HTTP status summary.
+- A monochrome pixel-font XSSION banner and TTY-only animated scan progress, with
+  `--no-progress` to disable the animation.
 - Passive WAF/edge response fingerprints for Cloudflare, Akamai, AWS WAF, CloudFront,
   Imperva, F5, Sucuri, Barracuda, ModSecurity, Wordfence, and Azure Front Door.
 

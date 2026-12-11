@@ -8,7 +8,9 @@ runs the scanner as a subprocess, and asserts on the JSON findings.
 Usage:  python3 tests/test_xssion.py
 Exit code 0 = all passed, 1 = failure.
 """
+import contextlib
 import csv
+import io
 import json
 import os
 import socket
@@ -85,7 +87,8 @@ def unit_tests():
     print("[*] Unit tests")
     sys.path.insert(0, _PYPATH.split(os.pathsep)[-1])
     sys.path.insert(0, ROOT)
-    from utils import payloads, detectors, context, http, scope, printer, waf
+    from utils import payloads, detectors, context, http, scope, printer, waf, ui
+    from xssion import banner
 
     # mutation cap (per payload)
     m = payloads.mutate("<svg onload=alert(1)>", charset_info={"url": True, "html_entity": True},
@@ -168,6 +171,36 @@ def unit_tests():
     except ValueError:
         invalid_url_rejected = True
     check("scope rejects non-HTTP URLs", invalid_url_rejected)
+
+    # Pixel-art branding and TTY-only progress stay monochrome.
+    banner_stream = io.StringIO()
+    with contextlib.redirect_stdout(banner_stream):
+        banner()
+    banner_text = banner_stream.getvalue()
+    check("startup banner prints the pixel XSSION wordmark",
+          "██" in banner_text and "Authorized XSS Scanner" in banner_text)
+    check("startup banner contains no ANSI colors", "\x1b[" not in banner_text)
+    wordmark = ui.pixel_wordmark()
+    check("pixel wordmark renders a seven-row XSSION mark",
+          len(wordmark) == 7 and all("██" in row for row in wordmark)
+          and len({len(row) for row in wordmark}) == 1)
+    progress_stream = io.StringIO()
+    progress = ui.PixelProgress(2, stream=progress_stream, enabled=True, interval=0.03)
+    progress.start()
+    progress.update()
+    time.sleep(0.04)
+    progress.finish("complete")
+    progress_text = progress_stream.getvalue()
+    check("pixel progress shows a working symbol and completion count",
+          "XSSion scanning" in progress_text and "complete 1/2" in progress_text)
+    check("pixel progress uses no ANSI escape sequences", "\x1b[" not in progress_text)
+    non_tty_stream = io.StringIO()
+    quiet_progress = ui.PixelProgress(1, stream=non_tty_stream)
+    quiet_progress.start()
+    quiet_progress.update()
+    quiet_progress.finish()
+    check("progress animation stays quiet when output is redirected",
+          non_tty_stream.getvalue() == "")
 
     # WAF signatures are passive, evidence-backed, and conservative
     class FakeResponse:
