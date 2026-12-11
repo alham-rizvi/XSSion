@@ -1,6 +1,3 @@
-# Security Policy
-
-## Scope
 
 XSSion is an offensive-security testing tool. This policy covers vulnerabilities in
 **XSSion itself** (the scanner code), not vulnerabilities you find in third-party
