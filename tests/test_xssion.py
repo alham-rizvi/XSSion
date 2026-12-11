@@ -163,6 +163,8 @@ def unit_tests():
     check("concurrent request budget is a hard cap",
           sum(grants) == 7 and budget.count == 7,
           f"grants={sum(grants)}, count={budget.count}")
+    check("denied requests are counted after budget exhaustion",
+          budget.budget_denials == 57, str(budget.budget_denials))
 
     status_budget = http.RequestController(max_requests=10)
     status_budget.record_status(404)
@@ -237,10 +239,10 @@ def unit_tests():
     progress.start()
     progress.update()
     time.sleep(0.04)
-    progress.finish("complete")
+    progress.finish("budget limit")
     progress_text = progress_stream.getvalue()
-    check("pixel progress shows a working symbol and completion count",
-          "XSSion scanning" in progress_text and "complete 1/2" in progress_text)
+    check("pixel progress counts sent work without completing skipped jobs",
+          "XSSion scanning" in progress_text and "budget limit 1/2" in progress_text)
     check("pixel progress uses no ANSI escape sequences", "\x1b[" not in progress_text)
     non_tty_stream = io.StringIO()
     quiet_progress = ui.PixelProgress(1, stream=non_tty_stream)
@@ -287,6 +289,38 @@ def unit_tests():
     check("WAF fingerprint uses one benign request without attack-shaped payload",
           len(recording.urls) == 1 and query_sent.get("q") == ["xssionbenign"])
 
+    trace_session = RecordingSession(FakeResponse(status=404, text="not found"))
+    trace_controller = http.RequestController(max_requests=2)
+    request_trace = {}
+    http.fetch(trace_session, "https://example.test/not-found",
+               controller=trace_controller, request_info=request_trace)
+    check("HTTP trace records requested URL, status, and latency",
+          request_trace["requested"] and request_trace["status_code"] == 404
+          and request_trace["elapsed_ms"] >= 0
+          and trace_controller.status_counts == {404: 1})
+
+    class FailingSession:
+        def get(self, url, **kwargs):
+            raise TimeoutError("simulated timeout")
+
+    failed_trace = {}
+    failed_controller = http.RequestController(max_requests=2)
+    check("HTTP trace distinguishes transport errors from response codes",
+          http.fetch(FailingSession(), "https://example.test/slow",
+                     controller=failed_controller, request_info=failed_trace) is None
+          and failed_trace["error"].startswith("TimeoutError:")
+          and failed_controller.error_counts == {"TimeoutError": 1})
+
+    denied_controller = http.RequestController(max_requests=1)
+    denied_controller.acquire()
+    denied_trace = {}
+    http.fetch(trace_session, "https://example.test/over-budget",
+               controller=denied_controller, request_info=denied_trace)
+    check("HTTP trace explains requests skipped by the budget",
+          not denied_trace["requested"]
+          and denied_trace["skip_reason"] == "request budget exhausted"
+          and denied_controller.budget_denials == 1)
+
     # output formats are valid, overwrite-safe, and spreadsheet-safe
     reporter = printer.Reporter()
     reporter.findings = [{
@@ -326,7 +360,9 @@ def unit_tests():
             empty_text = fh.read()
         with open(json_path) as fh:
             empty_json = json.load(fh)
-        check("empty scan reports clear stale findings", not empty_text and empty_json == [])
+        check("empty scan reports explain zero findings",
+              "No findings were detected in this scan." in empty_text
+              and "STALE RESULT" not in empty_text and empty_json == [])
 
 
 # ---------------- E2E TESTS ----------------
@@ -353,9 +389,18 @@ def e2e_tests(env):
 
     # 4. crawler discovers /page2?name=
     f, out = run_scan(["-u", f"{BASE}/?name=test", "--crawl", "--depth", "2",
-                       "--no-waf", "--max-variants", "2"], env)
+                       "--no-waf", "-v", "--max-variants", "2"], env)
     check("crawler discovered page2 param", any("page2" in x["url"] for x in f),
           "no page2 URL in findings")
+    check("verbose crawler shows live fetch and response status",
+          "[crawl] GET" in out and "HTTP 200" in out
+          and "[crawl] finished:" in out)
+    _, crawl_404 = run_scan(["-u", f"{BASE}/status/404?q=test", "--crawl",
+                             "--depth", "0", "--no-waf", "--no-charset",
+                             "--no-probe", "--no-smart", "--no-mutate",
+                             "--max-payloads", "1", "-v"], env)
+    check("verbose crawler reports non-2xx HTTP status",
+          "[crawl] GET" in crawl_404 and "HTTP 404" in crawl_404)
 
     # 4b. GET forms are converted into parameterized candidate URLs
     f, out = run_scan(["-u", f"{BASE}/forms", "--crawl", "--depth", "1",
@@ -382,9 +427,17 @@ def e2e_tests(env):
 
     # 8. hard request cap applies to all scanner HTTP checks
     _, out = run_scan(["-u", f"{BASE}/?name=test", "--no-waf", "--no-charset",
-                       "--no-probe", "--max-requests", "3", "--max-variants", "2"], env)
-    check("request budget caps scanner traffic", "Requests    : 3" in out, out[-300:])
+                       "--no-probe", "--no-smart", "--no-mutate",
+                       "--max-requests", "1", "--max-variants", "2"], env)
+    check("request budget caps scanner traffic", "Requests    : 1" in out, out[-300:])
+    check("payload summary distinguishes sent requests from planned jobs",
+          "Payload requests: 1 sent / 2 planned" in out, out[-300:])
+    check("payload jobs skipped by budget are counted",
+          "Payload checks not sent: 1 (request budget exhausted: 1)" in out,
+          out[-300:])
     check("request budget exhaustion is explicit", "Request budget exhausted" in out)
+    check("budget-limited run is not labeled as fully completed",
+          "Scan incomplete: request budget reached" in out)
 
     # 8b. report non-blocking statuses, but pause after throttling/block statuses
     _, out = run_scan(["-u", f"{BASE}/status/404?q=test", "--no-waf",
@@ -395,6 +448,23 @@ def e2e_tests(env):
     check("ordinary 404 does not trigger the block pause",
           "Scan paused after HTTP status" not in out)
 
+    _, trace_out = run_scan(["-u", f"{BASE}/status/404?q=test", "--no-waf",
+                             "--no-charset", "--no-probe", "--no-smart", "--no-mutate",
+                             "--max-payloads", "2", "--threads", "1", "-vv"], env)
+    check("double-verbose output prints HTTP code for every sent payload",
+          trace_out.count("[payload ") == 2 and trace_out.count("HTTP 404") == 2
+          and "payload='" in trace_out, trace_out[-600:])
+
+    _, error_trace = run_scan(["-u", f"{BASE}/status/drop?q=test", "--no-waf",
+                               "--no-charset", "--no-probe", "--no-smart",
+                               "--no-mutate", "--max-payloads", "2",
+                               "--threads", "1", "-vv"], env)
+    check("double-verbose payload output distinguishes transport errors from HTTP codes",
+          error_trace.count("[payload ") == 2 and error_trace.count("ERROR ") == 2
+          and "Transport errors (no HTTP response code):" in error_trace
+          and "HTTP response status counts" not in error_trace,
+          error_trace[-600:])
+
     _, out = run_scan(["-u", f"{BASE}/status/429?q=test", "--no-waf",
                        "--no-charset", "--no-probe", "--no-smart", "--no-mutate",
                        "--max-payloads", "2", "--threads", "1"], env)
@@ -402,6 +472,11 @@ def e2e_tests(env):
           "HTTP response status counts: 429=1" in out
           and "Scan paused after HTTP status 429" in out
           and "Requests    : 1" in out)
+    check("payloads skipped after a block status are counted",
+          "Payload checks not sent: 1 (paused after HTTP 429: 1)" in out,
+          out[-500:])
+    check("redirected CLI output suppresses the progress animation",
+          "XSSion payload requests" not in out)
     check("CLI output contains no ANSI color codes", "\x1b[" not in out)
 
     # 9. CLI writes CSV and SARIF reports alongside the legacy text/JSON outputs

@@ -95,6 +95,7 @@ def crawl(session, seed, depth=2, timeout=10, max_pages=100, verbose=0,
         raise ValueError("max_pages must be at least one")
 
     seen_pages = set()
+    pages_fetched = 0
     param_urls = {}
     queue = deque([(_clean_url(seed), 0)])
 
@@ -118,43 +119,80 @@ def crawl(session, seed, depth=2, timeout=10, max_pages=100, verbose=0,
         if controller is not None and controller.halted:
             break
         seen_pages.add(url)
+        page_number = len(seen_pages)
+        if verbose >= 1:
+            print("[crawl] GET %s depth=%d page=%d/%d ..." %
+                  (url, current_depth, page_number, max_pages), end="", flush=True)
+        request_info = {}
         response = http.fetch(session, url, timeout=timeout, controller=controller,
-                              verify_tls=verify_tls)
+                              verify_tls=verify_tls, request_info=request_info)
         if response is None:
+            if verbose >= 1:
+                print(" -> " + http.describe_request(request_info), flush=True)
             continue
+        pages_fetched += 1
 
         parser = _PageParser()
+        parse_error = None
         try:
             parser.feed(getattr(response, "text", "") or "")
             parser.close()
             parser.finish()
-        except Exception:
+        except Exception as exc:
             # Malformed HTML should not prevent scanning the other discovered pages.
-            pass
+            parse_error = type(exc).__name__
 
         candidates = list(parser.links)
+        get_forms = 0
+        post_forms = 0
         for form in parser.forms:
             if form["method"] == "get":
                 candidate = _form_url(url, form)
                 if candidate:
                     candidates.append(candidate)
-            elif verbose >= 1:
-                print(f"[crawl] skipped POST form at {url}; use --method POST explicitly")
+                    get_forms += 1
+            else:
+                post_forms += 1
 
+        out_of_scope = []
         for raw in candidates:
             candidate = _clean_url(urllib.parse.urljoin(url, raw))
             if not candidate.startswith(("http://", "https://")):
                 continue
             if not scope.is_in_scope(seed, candidate, extra_hosts=extra_hosts):
                 if verbose >= 2:
-                    print(f"[crawl] out of scope: {candidate}")
+                    out_of_scope.append(candidate)
                 continue
             _record(candidate)
             if candidate not in seen_pages and current_depth + 1 <= depth:
                 queue.append((candidate, current_depth + 1))
 
         if verbose >= 1:
-            print(f"[crawl] {url} (depth {current_depth}) -> "
-                  f"{len(param_urls)} parameterized URL(s) so far")
+            details = " -> %s; links=%d, GET forms=%d, parameter URLs=%d" % (
+                http.describe_request(request_info), len(parser.links), get_forms,
+                len(param_urls),
+            )
+            if post_forms:
+                details += "; skipped POST forms=%d" % post_forms
+            if parse_error:
+                details += "; HTML parse warning=%s" % parse_error
+            print(details, flush=True)
+        if verbose >= 2:
+            for candidate in out_of_scope:
+                print("[crawl] out of scope: " + candidate)
+
+    if verbose >= 1:
+        if controller is not None and controller.stop_status is not None:
+            reason = "paused after HTTP %d" % controller.stop_status
+        elif controller is not None and controller.exhausted and queue:
+            reason = "request budget reached"
+        elif len(seen_pages) >= max_pages and queue:
+            reason = "page cap reached"
+        else:
+            reason = "queue exhausted"
+        print("[crawl] finished: received %d page(s), attempted=%d/%d, "
+              "parameterized URLs=%d, pending=%d; %s" %
+              (pages_fetched, len(seen_pages), max_pages, len(param_urls),
+               len(queue), reason), flush=True)
 
     return list(param_urls.values())

@@ -90,6 +90,9 @@ class Reporter:
     def write_text(self, path):
         """Write a fresh text report, replacing any earlier scan's contents."""
         with open(path, "w", encoding="utf-8") as fh:
+            if not self.findings:
+                fh.write("No findings were detected in this scan.\n")
+                return
             for finding in self.sorted_findings():
                 fh.write(f"[{finding['type']}] {finding['url']} | "
                          f"param={finding['param']} | {finding['payload']} | "

@@ -57,6 +57,16 @@ For a manual installation instead, use `python3 -m pip install -e .`. The option
 browser setup can also be installed manually with `python3 -m pip install -e '.[confirm]'`
 and `python3 -m playwright install chromium`.
 
+To check for recent upstream commits and refresh the installed command:
+
+```bash
+bash update.sh
+```
+
+`update.sh` fast-forwards a clean `main` checkout only; it never switches branches or
+overwrites local changes. It prints the incoming commits, then reruns setup. Add
+`--with-confirm` to refresh the optional browser dependencies too.
+
 ## Quick start
 
 Scan a URL on a system you are authorized to test. XSSion requires a URL with at least
@@ -167,12 +177,31 @@ xssion -u "https://app.example.test/search?q=test" \
 | `--json FILE` | JSON findings report. |
 | `--csv FILE` | CSV report with spreadsheet formula prefixes neutralized. |
 | `--sarif FILE` | SARIF 2.1.0 report for code-scanning integrations. |
-| `-v, -vv` | Increase console detail. |
+| `-v, -vv` | `-v` shows live crawl/page results; `-vv` logs each sent payload with HTTP status or transport error. |
 | `--features` | Print the feature list and exit. |
 | `--no-banner` | Hide the startup banner. |
 | `--no-color` | Disable gradient color in the startup logo. |
 | `--no-progress` | Disable the animated progress indicator. |
 | `--version` | Print the version and exit. |
+
+### Live diagnostics
+
+```bash
+# Show each crawl request as it starts, then its HTTP result and discoveries
+xssion -u "https://app.example.test/" -p xss_all_payloads.txt \
+  --crawl --depth 2 -v
+
+# Show the result of each payload request, including status code or transport error
+xssion -u "https://app.example.test/search?q=test" \
+  -p xss_all_payloads.txt --max-requests 500 -vv
+```
+
+`-v` prints live crawl page, depth, HTTP status, latency, links, and form counts.
+`-vv` prints each payload that was actually sent, its HTTP status and latency, whether
+it was evaluated/reflected, and a shortened payload preview. The final summary
+compares sent requests with planned payload checks, and checks rejected by the request
+budget are summarized separately. Progress counts only requests actually sent. Network
+failures are labeled `ERROR` with the exception type; they have no HTTP response code.
 
 The crawler discovers query parameters and named fields in **GET** forms. POST forms
 are skipped by crawling. To test a POST endpoint, provide its URL with a query
@@ -181,8 +210,8 @@ parameter and use `--method POST` explicitly. The request method applies to the 
 ## Reports
 
 Reports are sorted by finding type. Text output is overwritten on each run, rather
-than appended to stale results. When an output option is specified, XSSion writes an
-empty report if there are no findings.
+than appended to stale results. If there are no findings, the text report says so
+explicitly; JSON, CSV, and SARIF remain valid reports with no findings.
 
 - **Text**: compact lines for terminal and manual review.
 - **JSON**: a flat array of finding objects for compatibility with scripts.

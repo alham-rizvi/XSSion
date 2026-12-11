@@ -196,11 +196,14 @@ def fingerprint(session, url, params, timeout=10, controller=None,
     param = next(iter(params), None)
     if not param:
         return identify_response(None)
+    request_info = {}
     response = http.send(
         session, url, params, param, "xssionbenign", timeout=timeout,
-        controller=controller, verify_tls=verify_tls,
+        controller=controller, verify_tls=verify_tls, request_info=request_info,
     )
-    return identify_response(response)
+    result = identify_response(response)
+    result["request"] = request_info
+    return result
 
 
 def throttle_profile(waf, threads, delay):

@@ -24,6 +24,16 @@ Native Windows shells should use WSL. For a manual core install, run
 `python3 -m pip install -e .`. The `xssion` command is also available by running
 `python3 xssion.py` from the checkout.
 
+From a clean `main` checkout, update the source and installed user command with:
+
+```bash
+bash update.sh
+```
+
+The updater lists new commits and fast-forwards only when it can do so safely. It
+refuses to switch branches or overwrite local changes. Use `bash update.sh --with-confirm`
+to reinstall the optional Playwright and Chromium dependencies as well.
+
 ## Basic scans
 
 ```bash
@@ -112,6 +122,25 @@ output has no color, and `--no-color` or the `NO_COLOR` environment variable dis
 the banner gradient. Interactive terminals show a small animated progress marker while
 payload checks run; `--no-progress` disables it. `xssion --help` also shows the logo
 above the options; `--no-banner --help` hides it for plain help output.
+
+## Live diagnostics
+
+```bash
+# Follow the crawler's page-by-page HTTP status and discovery counts
+xssion -u "https://app.example.test/" -p xss_all_payloads.txt \
+  --crawl --depth 2 -v
+
+# Log status/latency and a payload preview for every request actually sent
+xssion -u "https://app.example.test/search?q=test" \
+  -p xss_all_payloads.txt --max-requests 500 -vv
+```
+
+`-v` shows the requested page, crawl depth, HTTP status, latency, discovered links,
+and GET form counts as the crawl runs. `-vv` adds per-payload HTTP codes, network
+exception details where no response was received, verdicts, and a shortened payload
+preview. The final summary compares sent requests with planned payload checks, while
+budget-skipped payloads are counted separately. Progress counts only requests actually
+sent. Transport failures are labeled with their exception type and have no HTTP code.
 
 ## Scope, TLS, and redirects
 

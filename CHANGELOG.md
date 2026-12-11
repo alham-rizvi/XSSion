@@ -22,6 +22,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `NO_COLOR` keep it monochrome.
 - `setup.sh` for OS detection, Python/dependency setup, an isolated user install, and a
   global user command; optional Playwright/Chromium setup uses `--with-confirm`.
+- `update.sh` to list upstream commits, safely fast-forward a clean `main` checkout,
+  and refresh the installed user command.
+- Live crawler/page diagnostics with `-v` and per-payload HTTP/error tracing with `-vv`.
+- Payload summaries distinguish sent requests from planned checks and report
+  budget/stop skips; progress counts only requests actually sent.
+- Empty text reports now explicitly state when a scan found no findings.
 - Passive WAF/edge response fingerprints for Cloudflare, Akamai, AWS WAF, CloudFront,
   Imperva, F5, Sucuri, Barracuda, ModSecurity, Wordfence, and Azure Front Door.
 
