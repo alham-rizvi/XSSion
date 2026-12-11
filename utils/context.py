@@ -47,16 +47,20 @@ _ENCODINGS = {
 }
 
 
-def charset_probe(session, url, params, param, timeout=10):
+def charset_probe(session, url, params, param, timeout=10, controller=None,
+                  verify_tls=True):
     """Detect which encodings the app decodes back into literal < > .
 
     Returns dict: encoding_name -> bool (viable => produced a literal tag).
     """
     viable = {}
     for name, enc in _ENCODINGS.items():
+        if controller is not None and controller.exhausted:
+            break
         token = rand_marker("enc")
         payload = enc(token)
-        r = http.send(session, url, params, param, payload, timeout=timeout)
+        r = http.send(session, url, params, param, payload, timeout=timeout,
+                      controller=controller, verify_tls=verify_tls)
         if r is None:
             viable[name] = False
             continue

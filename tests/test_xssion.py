@@ -14,6 +14,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 import threading
 import time
 
@@ -83,7 +84,7 @@ def unit_tests():
     print("[*] Unit tests")
     sys.path.insert(0, _PYPATH.split(os.pathsep)[-1])
     sys.path.insert(0, ROOT)
-    from utils import payloads, detectors, context
+    from utils import payloads, detectors, context, http, scope
 
     # mutation cap (per payload)
     m = payloads.mutate("<svg onload=alert(1)>", charset_info={"url": True, "html_entity": True},
@@ -115,6 +116,29 @@ def unit_tests():
     # reflection context classification
     ctxs = context.reflection_context("MARK", "<script>var a='MARK'</script>")
     check("context detects script", "script" in ctxs, str(ctxs))
+
+    # global request budget remains exact under concurrent workers
+    budget = http.RequestController(max_requests=7)
+    with ThreadPoolExecutor(max_workers=24) as pool:
+        grants = list(pool.map(lambda _: budget.acquire(), range(64)))
+    check("concurrent request budget is a hard cap",
+          sum(grants) == 7 and budget.count == 7,
+          f"grants={sum(grants)}, count={budget.count}")
+
+    # same-origin scope and explicit additional host allowlist
+    check("scope allows seed origin",
+          scope.is_in_scope("https://example.test/a", "https://example.test/b"))
+    check("scope blocks unrelated hostname by default",
+          not scope.is_in_scope("https://example.test/a", "https://other.test/b"))
+    check("scope allows exact explicit hostname",
+          scope.is_in_scope("https://example.test/a", "https://other.test/b",
+                            extra_hosts={"other.test"}))
+    try:
+        scope.parse_http_url("file:///etc/passwd", "target URL")
+        invalid_url_rejected = False
+    except ValueError:
+        invalid_url_rejected = True
+    check("scope rejects non-HTTP URLs", invalid_url_rejected)
 
 
 # ---------------- E2E TESTS ----------------
@@ -159,7 +183,23 @@ def e2e_tests(env):
     _, out = run_scan(["-u", f"{BASE}/?name=t", "--no-waf", "--max-payloads", "3"], env)
     check("mutation/payload cap applied", "capped payloads" in out or "dropped" in out)
 
-    # 8. headless confirm degrades gracefully when playwright absent
+    # 8. hard request cap applies to all scanner HTTP checks
+    _, out = run_scan(["-u", f"{BASE}/?name=test", "--no-waf", "--no-charset",
+                       "--no-probe", "--max-requests", "3", "--max-variants", "2"], env)
+    check("request budget caps scanner traffic", "Requests    : 3" in out, out[-300:])
+    check("request budget exhaustion is explicit", "Request budget exhausted" in out)
+
+    # 9. stored targets outside the default origin are rejected before scanning
+    cmd = [sys.executable, os.path.join(ROOT, "xssion.py"),
+           "-u", f"{BASE}/?name=test", "-p", os.path.join(HERE, "payloads.txt"),
+           "--stored-url", "https://outside.invalid/board", "--no-banner"]
+    proc = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, text=True,
+                          timeout=20)
+    check("out-of-scope stored URL is rejected",
+          proc.returncode != 0 and "outside the target scope" in proc.stderr,
+          proc.stderr[-300:])
+
+    # 10. headless confirm degrades gracefully when playwright absent
     try:
         import playwright  # noqa: F401
         have_pw = True

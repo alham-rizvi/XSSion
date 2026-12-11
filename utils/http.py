@@ -1,5 +1,6 @@
-"""HTTP layer: pooled session + single-request helper."""
+"""HTTP helpers, connection pooling, and shared request pacing/budgets."""
 
+import threading
 import time
 import urllib.parse
 
@@ -8,7 +9,57 @@ from requests.adapters import HTTPAdapter
 
 requests.packages.urllib3.disable_warnings()
 
-DEFAULT_UA = "XSSion/4.0 (+https://github.com/alhamrizvi-cloud/XSSion)"
+DEFAULT_UA = "XSSion/4.1 (+https://github.com/alham-rizvi/XSSion)"
+
+
+class RequestController:
+    """Apply one global minimum interval and an optional hard request budget.
+
+    The controller is thread-safe, so parallel workers cannot accidentally exceed
+    the configured maximum or multiply ``--delay`` by the worker count.
+    ``max_requests=0`` means unlimited.
+    """
+
+    def __init__(self, max_requests=0, delay=0):
+        if max_requests < 0:
+            raise ValueError("max_requests must be zero or greater")
+        if delay < 0:
+            raise ValueError("delay must be zero or greater")
+        self.max_requests = int(max_requests)
+        self.delay = float(delay)
+        self._count = 0
+        self._next_start = 0.0
+        self._lock = threading.Lock()
+
+    def acquire(self):
+        """Reserve one request slot, wait for its global start time, or return False."""
+        with self._lock:
+            if self.max_requests and self._count >= self.max_requests:
+                return False
+            now = time.monotonic()
+            wait = max(0.0, self._next_start - now)
+            self._next_start = max(now, self._next_start) + self.delay
+            self._count += 1
+        if wait:
+            time.sleep(wait)
+        return True
+
+    def set_delay(self, delay):
+        """Update the global pacing interval (used after WAF auto-throttling)."""
+        if delay < 0:
+            raise ValueError("delay must be zero or greater")
+        with self._lock:
+            self.delay = float(delay)
+
+    @property
+    def count(self):
+        with self._lock:
+            return self._count
+
+    @property
+    def exhausted(self):
+        with self._lock:
+            return bool(self.max_requests and self._count >= self.max_requests)
 
 
 def build_session(threads=20, headers=None, cookie=None, user_agent=DEFAULT_UA):
@@ -53,22 +104,45 @@ def build_target(url, params, param, value, method):
     return parsed._replace(query=query).geturl(), None
 
 
-def send(session, url, params, param, value, method="GET", timeout=10, delay=0,
-         extra_headers=None):
-    """Fire one request injecting `value` into `param`. Returns Response or None."""
-    target, data = build_target(url, params, param, value, method)
+def _request(session, method, url, data=None, timeout=10, delay=0,
+             extra_headers=None, controller=None, verify_tls=True):
+    """Send a single request, returning a response or None on failure/budget limit."""
+    if controller is not None:
+        if not controller.acquire():
+            return None
+    elif delay:
+        time.sleep(delay)
+
     try:
+        kwargs = {
+            "timeout": timeout,
+            "verify": verify_tls,
+            "headers": extra_headers,
+            # Do not silently follow a redirect to an unapproved host.
+            "allow_redirects": False,
+        }
         if method == "POST":
-            r = session.post(target, data=data, timeout=timeout, verify=False,
-                             headers=extra_headers)
-        else:
-            r = session.get(target, timeout=timeout, verify=False,
-                            headers=extra_headers)
-        if delay:
-            time.sleep(delay)
-        return r
+            return session.post(url, data=data, **kwargs)
+        return session.get(url, **kwargs)
     except Exception:
         return None
+
+
+def send(session, url, params, param, value, method="GET", timeout=10, delay=0,
+         extra_headers=None, controller=None, verify_tls=True):
+    """Fire one request injecting `value` into `param`. Returns Response or None."""
+    target, data = build_target(url, params, param, value, method)
+    return _request(session, method, target, data=data, timeout=timeout, delay=delay,
+                    extra_headers=extra_headers, controller=controller,
+                    verify_tls=verify_tls)
+
+
+def fetch(session, url, timeout=10, extra_headers=None, controller=None,
+          verify_tls=True):
+    """Fetch a page through the shared request controller."""
+    return _request(session, "GET", url, timeout=timeout,
+                    extra_headers=extra_headers, controller=controller,
+                    verify_tls=verify_tls)
 
 
 def target_url(url, params, param, value):

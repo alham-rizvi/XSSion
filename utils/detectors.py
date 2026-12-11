@@ -40,20 +40,24 @@ def reflected(payload, text):
     return True, ctxmod.reflection_context(payload, text)
 
 
-def stored(session, url, params, param, check_urls, method="GET", timeout=10):
+def stored(session, url, params, param, check_urls, method="GET", timeout=10,
+           controller=None, verify_tls=True):
     """Inject a unique marker, then look for it on each check URL.
 
     Returns list of dicts: {marker, found_at} for each persistence hit.
     """
     marker = ctxmod.rand_marker("stored")
     payload = f"<svg onload=alert('{marker}')>"
-    http.send(session, url, params, param, payload, method=method, timeout=timeout)
+    http.send(session, url, params, param, payload, method=method, timeout=timeout,
+              controller=controller, verify_tls=verify_tls)
 
     hits = []
     for cu in check_urls:
-        try:
-            r = session.get(cu, timeout=timeout, verify=False)
-        except Exception:
+        if controller is not None and controller.exhausted:
+            break
+        r = http.fetch(session, cu, timeout=timeout, controller=controller,
+                       verify_tls=verify_tls)
+        if r is None:
             continue
         text = getattr(r, "text", "") or ""
         if marker in text and html.escape(payload) not in text:

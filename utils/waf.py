@@ -34,16 +34,18 @@ def _match(resp):
     return None
 
 
-def fingerprint(session, url, params, timeout=10):
-    """Send a benign request + a script marker; detect WAF and whether it blocks.
+def fingerprint(session, url, params, timeout=10, controller=None,
+                verify_tls=True):
+    """Send a benign request + a marker; detect WAF and whether it blocks.
 
     Returns dict: {name, detected, blocked}.
     """
     param = next(iter(params), None)
     benign = http.send(session, url, params, param or "q", "xssionbenign",
-                       timeout=timeout) if param else None
-    attack = http.send(session, url, params, param or "q", MARKER, timeout=timeout) \
-        if param else None
+                       timeout=timeout, controller=controller,
+                       verify_tls=verify_tls) if param else None
+    attack = http.send(session, url, params, param or "q", MARKER, timeout=timeout,
+                       controller=controller, verify_tls=verify_tls) if param else None
 
     name = _match(attack) or _match(benign)
     blocked = False
