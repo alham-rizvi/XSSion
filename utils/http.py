@@ -68,7 +68,7 @@ def build_session(threads=20, headers=None, cookie=None, user_agent=DEFAULT_UA):
     adapter = HTTPAdapter(
         pool_connections=max(threads, 10),
         pool_maxsize=max(threads, 10),
-        max_retries=2,
+        max_retries=0,
     )
     session.mount("http://", adapter)
     session.mount("https://", adapter)

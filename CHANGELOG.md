@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - Request counts now include crawling, probes, stored checks, and DOM fetches.
+- Disabled hidden HTTP adapter retries so the configured request budget is not bypassed.
 - Redirects are not followed automatically, preventing an in-scope URL from silently
   sending scanner traffic to an unrelated host.
 
