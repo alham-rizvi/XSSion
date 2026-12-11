@@ -12,6 +12,7 @@ represent a published release tag.
 - An installable `xssion` command and optional Playwright confirmation dependency.
 - Plain console output, response status summaries, and a stop on block/rate-limit/server-error codes.
 - Pixel-art XSSION wordmark and a monochrome progress indicator for interactive terminals.
+- `setup.sh` automates OS detection, core dependency installation, isolated setup, and a user-wide `xssion` command.
 - Passive WAF/edge fingerprinting with response evidence and confidence, without an attack-shaped probe.
 
 ## Quick start

@@ -30,29 +30,32 @@ DOM analysis are heuristic. Manually validate findings before reporting them.
 
 ## Install
 
-Requirements: Python 3.6 or newer.
+On Linux, macOS, or WSL, the setup script detects the OS, checks for Python and
+virtual-environment support, installs Python with the available OS package manager
+when needed, installs XSSion's core dependencies in an isolated user environment,
+and exposes a user-wide `xssion` command in `~/.local/bin`.
 
 ```bash
 git clone https://github.com/alham-rizvi/XSSion.git
 cd XSSion
-python3 -m pip install -e .
+bash setup.sh
 ```
 
-This installs the `xssion` command and the core dependencies. To use headless browser
-confirmation, install the optional extra and its Chromium browser:
+The installer prints the detected OS, installed version, command location, and a
+ready-to-run `xssion --help` check. Start a new terminal after setup if the installer
+had to add `~/.local/bin` to your shell's PATH. Native Windows users should run the
+script inside WSL.
+
+To also install the optional Playwright confirmation dependency, Chromium, and Linux
+browser libraries:
 
 ```bash
-python3 -m pip install -e '.[confirm]'
-python3 -m playwright install chromium
+bash setup.sh --with-confirm
 ```
 
-Or use the Makefile shortcuts:
-
-```bash
-make install
-make install-confirm
-make browser
-```
+For a manual installation instead, use `python3 -m pip install -e .`. The optional
+browser setup can also be installed manually with `python3 -m pip install -e '.[confirm]'`
+and `python3 -m playwright install chromium`.
 
 ## Quick start
 
