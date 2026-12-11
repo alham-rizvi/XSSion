@@ -70,8 +70,9 @@ xssion \
   --no-banner
 ```
 
-Run `xssion --help` for the complete CLI or `xssion --features` for a short feature
-list. `xssion --version` prints the installed version.
+Run `xssion --help` for the complete CLI and pixel banner, or `xssion --features` for
+a short feature list. Use `xssion --no-banner --help` for plain help output.
+`xssion --version` prints the installed version.
 
 ## Example assessment
 

@@ -110,7 +110,8 @@ The startup banner uses a block-pixel XSSION wordmark with a violet-to-cyan-to-p
 gradient in interactive terminals. Scan and progress text remain monochrome. Redirected
 output has no color, and `--no-color` or the `NO_COLOR` environment variable disables
 the banner gradient. Interactive terminals show a small animated progress marker while
-payload checks run; `--no-progress` disables it. `--no-banner` hides only the wordmark.
+payload checks run; `--no-progress` disables it. `xssion --help` also shows the logo
+above the options; `--no-banner --help` hides it for plain help output.
 
 ## Scope, TLS, and redirects
 

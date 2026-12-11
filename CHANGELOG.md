@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Imperva, F5, Sucuri, Barracuda, ModSecurity, Wordfence, and Azure Front Door.
 
 ### Changed
+- Show the startup wordmark before CLI help output; `--no-banner` suppresses it.
 - Replace the attack-shaped WAF fingerprint request with one benign request and
   show the matching response evidence and confidence.
 

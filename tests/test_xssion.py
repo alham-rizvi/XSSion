@@ -99,6 +99,22 @@ def unit_tests():
           and "--with-confirm" in setup_help.stdout)
     check("CLI exposes the banner color override",
           "--no-color" in build_parser().format_help())
+    help_env = os.environ.copy()
+    help_env["PYTHONPATH"] = _PYPATH
+    cli_help = subprocess.run(
+        [sys.executable, os.path.join(ROOT, "xssion.py"), "--help"],
+        cwd=ROOT, env=help_env, capture_output=True, text=True, timeout=10,
+    )
+    check("CLI help shows the startup banner before usage",
+          cli_help.returncode == 0 and "██" in cli_help.stdout
+          and cli_help.stdout.find("XSSion v4.1.0") < cli_help.stdout.find("usage:"))
+    no_banner_help = subprocess.run(
+        [sys.executable, os.path.join(ROOT, "xssion.py"), "--no-banner", "--help"],
+        cwd=ROOT, env=help_env, capture_output=True, text=True, timeout=10,
+    )
+    check("--no-banner suppresses logo in CLI help",
+          no_banner_help.returncode == 0 and "██" not in no_banner_help.stdout
+          and "usage:" in no_banner_help.stdout)
 
     # mutation cap (per payload)
     m = payloads.mutate("<svg onload=alert(1)>", charset_info={"url": True, "html_entity": True},
