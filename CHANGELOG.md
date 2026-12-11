@@ -20,8 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Request counts now include crawling, probes, stored checks, and DOM fetches.
 - Disabled hidden HTTP adapter retries so the configured request budget is not bypassed.
-- Redirects are not followed automatically, preventing an in-scope URL from silently
-  sending scanner traffic to an unrelated host.
+- Direct HTTP requests do not follow redirects; browser confirmation blocks
+  destinations that are outside the configured scope.
 
 ## [4.0.0] - 2026-08-05
 
@@ -43,7 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Charset/encoding reflection probe**: detects which encodings the app decodes
   (URL, double-URL, HTML entity/decimal, JS unicode) and only sends viable variants.
 - **Mutation caps**: `--max-variants` (per payload, default 6) and `--max-payloads`
-  (per parameter) with logged truncation — no silent dropping.
+  (per parameter) with logged truncation - no silent dropping.
 - **JSON output** (`--json`) and severity-ranked reporting
   (CONFIRMED > STORED > REFLECTED > DOM > BLIND).
 - **Reproducible test suite** in `tests/` (unit + end-to-end against a bundled
@@ -67,7 +67,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - **Concurrent scanning** via a thread pool (`--threads`) plus connection pooling
-  and retries — large speed-up over the sequential v2 loop.
+  and retries - large speed-up over the sequential v2 loop.
 - **Probe-first engine**: sends a random marker per parameter to learn which
   parameters reflect (and in what context) before firing the full payload list;
   `--no-probe` disables it.
@@ -98,7 +98,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - First public release: fast reflected-XSS reflection finder with live per-payload
   output and automatic parameter detection.
 
-[4.0.0]: https://github.com/alhamrizvi-cloud/XSSion/releases/tag/v4.0.0
-[3.0.0]: https://github.com/alhamrizvi-cloud/XSSion/releases/tag/v3.0.0
-[2.0.0]: https://github.com/alhamrizvi-cloud/XSSion/releases/tag/v2.0.0
-[1.0.0]: https://github.com/alhamrizvi-cloud/XSSion/releases/tag/v1.0.0
+[4.0.0]: https://github.com/alham-rizvi/XSSion/releases/tag/v4.0.0
+[3.0.0]: https://github.com/alham-rizvi/XSSion/releases/tag/v3.0.0
+[2.0.0]: https://github.com/alham-rizvi/XSSion/releases/tag/v2.0.0
+[1.0.0]: https://github.com/alham-rizvi/XSSion/releases/tag/v1.0.0

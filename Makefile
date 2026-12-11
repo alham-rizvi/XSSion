@@ -1,4 +1,4 @@
-# XSSion — developer convenience targets
+# XSSion - developer convenience targets
 # Usage: make <target>
 
 PYTHON ?= python3
@@ -50,5 +50,5 @@ demo:
 	@echo "[*] Demo done."
 
 clean:
-	rm -f XSSion*_results.txt results.json findings.txt findings.json .demo_pid
+	rm -f XSSion*_results.txt results.json findings.txt findings.json findings.csv findings.sarif .demo_pid
 	find . -name '__pycache__' -type d -prune -exec rm -rf {} + 2>/dev/null || true

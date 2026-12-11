@@ -1,149 +1,167 @@
-# XSSion — Command Cookbook
+# XSSion Command Cookbook
 
-Every command below is runnable. Replace `TARGET` with a URL you are **authorized** to test.
-Assumes deps are installed (`pip3 install -r requirements.txt`).
+Use these commands only on systems you own or have explicit written permission to
+assess. Replace the example host with an in-scope system. Review the request budget
+and stored-data side effects before scanning.
 
-> Tip: run `python3 xssion.py --features` to list every capability, and
-> `python3 xssion.py -h` for the full flag reference.
-
----
-
-## Setup
+## Install
 
 ```bash
-# Install runtime dependencies
-pip3 install -r requirements.txt
+# Core CLI and dependencies
+python3 -m pip install -e .
 
-# Install the headless browser (only needed for --confirm)
+# Optional headless confirmation
+python3 -m pip install -e '.[confirm]'
 python3 -m playwright install chromium
-
-# Optional: install as a global `xssion` command
-pip3 install .
 ```
+
+The `xssion` command is installed by the editable package. You can also invoke the
+script directly with `python3 xssion.py`.
 
 ## Basic scans
 
 ```bash
-# Minimal reflected-XSS scan of one parameter
-python3 xssion.py -u "https://TARGET/search?q=test" -p xss_all_payloads.txt
+# Scan one query parameter with the default 1000-request budget
+xssion -u "https://app.example.test/search?q=test" \
+  -p xss_all_payloads.txt
 
-# Scan several parameters (all are auto-detected)
-python3 xssion.py -u "https://TARGET/page?id=1&q=test&ref=x" -p xss_all_payloads.txt
+# Scan several existing parameters
+xssion -u "https://app.example.test/page?id=1&q=test&ref=x" \
+  -p xss_all_payloads.txt --max-requests 800
 
-# POST body injection
-python3 xssion.py -u "https://TARGET/login" -p xss_all_payloads.txt --method POST
+# Send discovered parameter values in a POST body
+xssion -u "https://app.example.test/comment?message=test" \
+  -p xss_all_payloads.txt --method POST
 ```
 
-## Speed & throttling
+## Crawling and forms
 
 ```bash
-# More concurrency for large payload files
-python3 xssion.py -u "https://TARGET/?q=1" -p xss_all_payloads.txt --threads 40
+# Follow same-origin links and discover query parameters and GET form fields
+xssion -u "https://app.example.test/" -p xss_all_payloads.txt \
+  --crawl --depth 2 --max-pages 80 --max-requests 1200
 
-# Be gentle (slow target / rate limits)
-python3 xssion.py -u "https://TARGET/?q=1" -p xss_all_payloads.txt --threads 4 --delay 0.5
-
-# Bound request volume (cap variants per payload + total per parameter)
-python3 xssion.py -u "https://TARGET/?q=1" -p xss_all_payloads.txt \
-  --max-variants 4 --max-payloads 500
+# Add one explicitly authorized hostname to the crawl scope
+xssion -u "https://app.example.test/" -p xss_all_payloads.txt \
+  --crawl --scope-host api.example.test
 ```
 
-## XSS classes
+The crawler supports GET forms and uses harmless placeholder values while discovering
+fields. POST forms are skipped. For a POST endpoint, seed the scanner with a URL that
+contains its field names and use `--method POST`.
+
+## Detection checks
 
 ```bash
-# DOM XSS static analysis (source -> sink)
-python3 xssion.py -u "https://TARGET/?q=1" -p xss_all_payloads.txt --dom
+# Static source-to-sink inspection of inline scripts
+xssion -u "https://app.example.test/search?q=test" \
+  -p tests/payloads.txt --dom
 
-# Stored / persistent XSS: inject here, look for it on other pages
-python3 xssion.py -u "https://TARGET/post?comment=x" -p xss_all_payloads.txt \
-  --stored-url "https://TARGET/board" --stored-url "https://TARGET/feed"
+# Inject a unique marker and inspect a same-origin board page for persistence
+xssion -u "https://app.example.test/comment?message=test" \
+  -p tests/payloads.txt --stored-url "https://app.example.test/board"
 
-# Blind XSS via out-of-band callback (+ header injection)
-python3 xssion.py -u "https://TARGET/?q=1" -p xss_all_payloads.txt \
-  -b https://your.xss.ht --headers
+# Optional headless confirmation (requires the Playwright extra and browser)
+xssion -u "https://app.example.test/search?q=test" \
+  -p tests/payloads.txt --confirm
 
-# Confirm real execution with a headless browser
-python3 xssion.py -u "https://TARGET/?q=1" -p xss_all_payloads.txt --confirm
+# Send a blind test marker to a callback service you control
+xssion -u "https://app.example.test/search?q=test" \
+  -p tests/payloads.txt --blind "https://collector.example.test/xssion"
 ```
 
-## Discovery (crawling)
+Blind mode sends a marker only. It does not run a callback receiver or verify a
+callback event. Stored checks can write data to the application, so use disposable
+test records.
+
+## Pacing and request volume
 
 ```bash
-# Crawl same host to discover parameters, then scan them
-python3 xssion.py -u "https://TARGET/" -p xss_all_payloads.txt --crawl --depth 2
+# Global spacing plus an explicit hard cap
+xssion -u "https://app.example.test/search?q=test" \
+  -p xss_all_payloads.txt --threads 4 --delay 0.25 --max-requests 600
+
+# Bound variants per payload and total payloads per parameter
+xssion -u "https://app.example.test/search?q=test" \
+  -p xss_all_payloads.txt --max-variants 4 --max-payloads 400
 ```
 
-## Bypass / evasion
+`--max-requests` defaults to `1000`. The budget includes scanner HTTP requests made
+for crawling, WAF checks, probes, payload tests, stored checks, DOM fetches, and
+headless-browser traffic. `--max-requests 0` disables the cap. `--delay` is a global
+minimum interval between request starts, not a per-worker sleep. The adapter does not
+retry requests behind the budget counter.
+
+## Scope, TLS, and redirects
 
 ```bash
-# Default: WAF fingerprint + auto-throttle + mutations + charset probe all ON.
-python3 xssion.py -u "https://TARGET/?q=1" -p xss_all_payloads.txt -vv
+# Additional exact hostname, only when it is included in the authorization scope
+xssion -u "https://app.example.test/" -p tests/payloads.txt \
+  --crawl --scope-host api.example.test
 
-# Turn individual bypass features off
-python3 xssion.py -u "https://TARGET/?q=1" -p xss_all_payloads.txt --no-waf
-python3 xssion.py -u "https://TARGET/?q=1" -p xss_all_payloads.txt --no-mutate
-python3 xssion.py -u "https://TARGET/?q=1" -p xss_all_payloads.txt --no-charset
-python3 xssion.py -u "https://TARGET/?q=1" -p xss_all_payloads.txt --no-smart
-
-# Brute every payload (skip the reflection pre-probe)
-python3 xssion.py -u "https://TARGET/?q=1" -p xss_all_payloads.txt --no-probe
+# Disable TLS verification only when required in a controlled environment
+xssion -u "https://app.example.test/search?q=test" \
+  -p tests/payloads.txt --insecure
 ```
 
-## Auth / custom requests
+By default, crawling and stored checks stay on the seed origin. `--scope-host` adds an
+exact hostname; wildcards are not supported. Direct scanner requests do not follow
+redirects. Browser confirmation may follow only in-scope redirects. TLS certificates
+are verified unless `--insecure` is explicitly set.
+
+## Request options
 
 ```bash
-# Custom headers (repeatable) and a session cookie
-python3 xssion.py -u "https://TARGET/?q=1" -p xss_all_payloads.txt \
-  -H "Authorization: Bearer TOKEN" -H "X-Requested-With: XMLHttpRequest" \
-  --cookie "session=abc123"
+# Custom headers and cookies
+xssion -u "https://app.example.test/search?q=test" \
+  -p tests/payloads.txt \
+  -H "Authorization: Bearer REPLACE_WITH_YOUR_TEST_TOKEN" \
+  -H "X-Requested-With: XMLHttpRequest" \
+  --cookie "session=REPLACE_WITH_YOUR_TEST_SESSION"
 ```
 
-## Output
+Do not place real credentials in shell history or shared logs. Keep credentials in a
+local environment and use a test account.
+
+## Optional scan tuning
 
 ```bash
-# Text + JSON output, verbose
-python3 xssion.py -u "https://TARGET/?q=1" -p xss_all_payloads.txt \
-  -o findings.txt --json findings.json -vv
+# Skip WAF signal detection, mutations, and charset probes
+xssion -u "https://app.example.test/search?q=test" \
+  -p tests/payloads.txt --no-waf --no-mutate --no-charset
+
+# Probe every payload and disable context-tailored payload generation
+xssion -u "https://app.example.test/search?q=test" \
+  -p tests/payloads.txt --no-probe --no-smart
 ```
 
-## The everything scan
+WAF identification is a signal, not a guarantee. Keep the default conservative
+pacing and do not use this tool to evade controls on systems you are not authorized
+to test.
+
+## Output formats
 
 ```bash
-python3 xssion.py \
-  -u "https://TARGET/page?id=1&q=test" \
-  -p xss_all_payloads.txt \
-  --crawl --depth 2 \
-  --dom \
-  --stored-url "https://TARGET/board" \
-  --confirm \
-  -b https://your.xss.ht \
-  -H "Cookie: session=abc123" \
-  --threads 40 --max-variants 6 \
-  -vv --json results.json
+xssion -u "https://app.example.test/search?q=test" \
+  -p tests/payloads.txt \
+  -o findings.txt \
+  --json findings.json \
+  --csv findings.csv \
+  --sarif findings.sarif
 ```
 
-## Development & testing
+Text output is replaced on each run. JSON, CSV, and SARIF files are written even when
+there are no findings, so a clean run cannot leave stale data. CSV formula prefixes
+are neutralized for safer spreadsheet viewing.
+
+## Development
 
 ```bash
-# Run the full test suite (unit + end-to-end, offline-capable)
-python3 tests/test_xssion.py
-
-# Or via make
-make test          # run tests
-make lint          # byte-compile all modules (syntax check)
-make run URL="https://TARGET/?q=1"   # convenience wrapper
-make demo          # start local vuln server + scan it (safe, offline)
-make clean         # remove result/artifact files
+make test
+make lint
+make demo
+make clean
 ```
 
-## Recommended bug-bounty workflow
-
-```
-gau / katana            # collect URLs
-   ↓
-xssion --crawl          # discover params (or feed URLs directly)
-   ↓
-xssion --dom --confirm  # scan + confirm execution
-   ↓
-manual verification of CONFIRMED / REFLECTED / STORED hits
-```
+`make demo` starts the bundled vulnerable server on loopback and tests only that local
+server. See [`../README.md`](../README.md) for the full option reference.
